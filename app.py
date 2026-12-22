@@ -15,8 +15,11 @@ CATEGORIAS = ["Combustível", "Lazer e restaurantes", "Saúde", "Compras e roupa
 GUARDEI = "Guardei"
 FERIAS = "Férias"
 REEMBOLSO = "Recebi do marido"
+FATURA = "Paguei a fatura"
+PAGAMENTOS = ["Pix ou débito", "Cartão Inter", "Cartão Mercado Pago"]
+CARTOES = PAGAMENTOS[1:]
 EXTRAS = ("Faxina", "Contas fixas", "Reforma")
-FORA = (GUARDEI, FERIAS, REEMBOLSO) + EXTRAS  # não entram nos R$ 800 do dia a dia
+FORA = (GUARDEI, FERIAS, REEMBOLSO, FATURA) + EXTRAS  # não entram nos R$ 800 do dia a dia
 MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
 VERDE, AMBAR, VERM = "linear-gradient(135deg,#0f766e,#0d9488)", "linear-gradient(135deg,#b45309,#d97706)", "linear-gradient(135deg,#b42318,#dc2626)"
 C_FIXO, C_ANUAL, C_DIA, C_DIVIDA, C_INVEST, C_FERIAS = "#64748b", "#94a3b8", "#f59e0b", "#ef4444", "#0f766e", "#0ea5e9"
@@ -76,14 +79,15 @@ def limpar():
 def lancamentos():
     itens = []
     for r in ler("Lancamentos")[1:]:
-        r = list(r) + [""] * (7 - len(r))
+        r = list(r) + [""] * (8 - len(r))
         if str(r[0]).strip() == "":
             continue
         d = para_data(r[1])
         if d is None:
             continue
         itens.append({"id": id_norm(r[0]), "data": d, "categoria": r[2], "descricao": r[3],
-                      "valor": num(r[4]), "dividido": str(r[5]).strip().lower() == "sim"})
+                      "valor": num(r[4]), "dividido": str(r[5]).strip().lower() == "sim",
+                      "pag": str(r[7]).strip() or PAGAMENTOS[0]})
     return itens
 
 
@@ -104,10 +108,10 @@ def salvar_config(valores):
     limpar()
 
 
-def adicionar(d, cat, desc, valor, dividido):
+def adicionar(d, cat, desc, valor, dividido, pag=PAGAMENTOS[0]):
     ws = conectar().worksheet("Lancamentos")
     ws.append_row([int(time.time() * 1000), d.isoformat(), cat, desc, float(valor),
-                   "sim" if dividido else "nao", "Ariane"], value_input_option="RAW")
+                   "sim" if dividido else "nao", "Ariane", pag], value_input_option="RAW")
     limpar()
 
 
@@ -339,6 +343,38 @@ total_dele = sum(x["valor"] * pct / 100 for x in lanc if x["dividido"] and x["ca
 recebido = sum(x["valor"] for x in lanc if x["categoria"] == REEMBOLSO)
 saldo_marido = total_dele - recebido
 mes_dele = sum(x["valor"] * pct / 100 for x in divididos)
+def cartao_dias(cartao):
+    k = "inter" if "Inter" in cartao else "mp"
+    return int(num(cfg.get(f"{k}_fecha"), 11)), int(num(cfg.get(f"{k}_vence"), 17 if k == "inter" else 18))
+
+
+def vencimento(cartao, d):
+    """Compras a partir do dia do fechamento entram na fatura seguinte."""
+    fecha, vence = cartao_dias(cartao)
+    y, m = d.year, d.month
+    if d.day >= fecha:
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    if vence <= fecha:
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return date(y, m, min(vence, calendar.monthrange(y, m)[1]))
+
+
+def faturas_abertas(cartao):
+    por = {}
+    for x in lanc:
+        if x["pag"] == cartao and x["categoria"] not in (FATURA, GUARDEI, REEMBOLSO):
+            v = vencimento(cartao, x["data"])
+            por[v] = por.get(v, 0.0) + x["valor"]
+    pago = sum(x["valor"] for x in lanc if x["categoria"] == FATURA and x["pag"] == cartao)
+    for v in sorted(por):
+        t = min(por[v], pago)
+        por[v] -= t
+        pago -= t
+    return {v: a for v, a in sorted(por.items()) if a > 0.005}
+
+
+abertas = {c: faturas_abertas(c) for c in CARTOES}
+cartao_pendente = sum(a for f in abertas.values() for a in f.values())
 faxina_pago = sum(x["valor"] for x in do_mes if x["categoria"] == "Faxina")
 faxina_total = num(cfg.get("faxina_mensal"), 600)
 fixos = plano_valor("Fixos mensais")
@@ -356,6 +392,7 @@ def dialogo_gasto():
     with st.form("form_gasto", border=False):
         v = st.number_input("Quanto foi? (R$)", min_value=0.0, step=1.0, format="%.2f")
         cat = st.pills("Em quê?", CATEGORIAS, selection_mode="single")
+        pag = st.pills("Como pagou?", PAGAMENTOS, selection_mode="single", default=PAGAMENTOS[0])
         desc = st.text_input("Detalhe (opcional)", placeholder="ex.: presente da mãe")
         div = st.toggle(f"Dividir com o marido ({pct:.0f}% dele)")
         with st.expander("Foi em outro dia?"):
@@ -367,7 +404,7 @@ def dialogo_gasto():
         elif not cat:
             st.error("Escolha em quê foi o gasto.")
         else:
-            adicionar(d, cat, desc, v, div)
+            adicionar(d, cat, desc, v, div, pag or PAGAMENTOS[0])
             st.session_state["aviso"] = f"Gasto de {brl(v)} salvo"
             st.rerun()
 
@@ -402,6 +439,22 @@ def dialogo_reembolso():
             st.rerun()
 
 
+@st.dialog("Paguei a fatura")
+def dialogo_fatura():
+    st.caption("Registre quando a fatura sair da sua conta. O valor a separar daquele cartão zera.")
+    with st.form("form_fatura", border=False):
+        cartao_ = st.pills("Qual cartão?", CARTOES, selection_mode="single", default=CARTOES[0])
+        v = st.number_input("Quanto pagou? (R$)", min_value=0.0, step=10.0, format="%.2f")
+        ok = st.form_submit_button("Salvar", type="primary", width="stretch")
+    if ok:
+        if v <= 0 or not cartao_:
+            st.error("Escolha o cartão e digite o valor.")
+        else:
+            adicionar(hoje, FATURA, "Fatura paga", v, False, cartao_)
+            st.session_state["aviso"] = f"Fatura de {brl(v)} registrada"
+            st.rerun()
+
+
 TOPO = f"{MESES[hoje.month - 1]} de {hoje.year} · dia {hoje.day} de {dim}"
 
 tab_hoje, tab_din, tab_fut, tab_ext = st.tabs(["Hoje", "Meu dinheiro", "Futuro", "Extrato"])
@@ -425,6 +478,19 @@ with tab_hoje:
         dialogo_gasto()
     if b2.button("💰 Guardei", width="stretch"):
         dialogo_guardei()
+
+    if cartao_pendente > 0.005:
+        itens_f = sorted(((v, c, a) for c, f in abertas.items() for v, a in f.items()), key=lambda t: t[0])
+        corpo = ""
+        for v, c, a in itens_f:
+            dias = (v - hoje).days
+            quando = "vence hoje" if dias == 0 else f"vence em {dias} dias" if dias > 0 else f"venceu há {-dias} dias"
+            corpo += linha(C_DIVIDA, c.replace("Cartão ", "💳 "), brl(a), None, f"{v:%d/%m} · {quando}")
+        corpo += (f"<div class='sub' style='margin-top:8px'>Esse dinheiro já foi gasto: separe <b>{brl(cartao_pendente)}</b> para as faturas. "
+                  f"Compras a partir do dia {cartao_dias(CARTOES[0])[0]} entram na fatura seguinte.</div>")
+        cartao_html("Faturas do cartão a pagar", corpo)
+        if st.button("💳 Paguei uma fatura", width="stretch"):
+            dialogo_fatura()
 
     # para onde foi
     cats = {}
@@ -503,6 +569,8 @@ with tab_din:
                 prezo += float(r[2])
             else:
                 liquido += float(r[2])
+    liquido_bruto = liquido
+    liquido = max(liquido - cartao_pendente, 0.0)
     fundo = valor_linha("Dividas", "Total Ipanema", 3) or 0.0
     meta_pat = num(cfg.get("meta_patrimonio"), 50000)
     meses_res = num(cfg.get("reserva_meses"), 6)
@@ -529,7 +597,7 @@ with tab_din:
         return f"Guardando {brl(investir_plano)} por mês, por volta de {mes_ano(somar_meses(hoje, n))}"
 
     passos = [
-        ("Reserva de emergência", r1, res_full, f"{meses_res:.0f} meses de gastos, em dinheiro que você consegue sacar",
+        ("Reserva de emergência", r1, res_full, f"{meses_res:.0f} meses de gastos, em dinheiro que você consegue sacar, já descontadas as faturas do cartão a pagar",
          previsao(res_full - r1)),
     ]
     if separa:
@@ -565,7 +633,9 @@ with tab_din:
     for nome, v, trava, rend in onde:
         sub = "Sem liquidez até o vencimento" if trava else rend
         corpo += linha("#9ca3af" if trava else C_INVEST, ("🔒 " if trava else "") + nome, brl(v), None, sub)
-    corpo += linha("#fff", "Total", brl(liquido + prezo), None, f"Disponível {brl(liquido)} · preso {brl(prezo)}")
+    if cartao_pendente > 0.005:
+        corpo += linha(C_DIVIDA, "Faturas do cartão a pagar", "− " + brl(cartao_pendente), None, "Já gasto, ainda não saiu da conta")
+    corpo += linha("#fff", "Total livre", brl(liquido + prezo), None, f"Disponível {brl(liquido)} · preso {brl(prezo)}")
     cartao_html("Onde está o seu dinheiro", corpo)
 
     dv = []
@@ -629,8 +699,8 @@ with tab_ext:
     for x in do_mes:
         guard = x["categoria"] in (GUARDEI, REEMBOLSO)
         a, b, c = st.columns([6, 4, 1], vertical_alignment="center")
-        a.markdown(f"{'💰 ' if x['categoria'] == GUARDEI else '💵 ' if x['categoria'] == REEMBOLSO else ''}**{x['descricao'] or x['categoria']}**  \n"
-                   f"<span style='font-size:.8rem;opacity:.7'>{x['data']:%d/%m} · {x['categoria']}{' · dividido' if x['dividido'] else ''}</span>",
+        a.markdown(f"{'💰 ' if x['categoria'] == GUARDEI else '💵 ' if x['categoria'] == REEMBOLSO else '💳 ' if x['categoria'] == FATURA else ''}**{x['descricao'] or x['categoria']}**  \n"
+                   f"<span style='font-size:.8rem;opacity:.7'>{x['data']:%d/%m} · {x['categoria']}{' · dividido' if x['dividido'] else ''}{' · ' + x['pag'].replace('Cartão ', '💳 ') if x['pag'] != PAGAMENTOS[0] else ''}</span>",
                    unsafe_allow_html=True)
         b.markdown(f"<div style='text-align:right;font-weight:700'>{brl(x['valor'])}</div>", unsafe_allow_html=True)
         if c.button("✕", key=f"del{x['id']}", help="Apagar"):
@@ -640,7 +710,7 @@ with tab_ext:
     st.markdown("<div class='sec'>Mês a mês</div>", unsafe_allow_html=True)
     meses = {}
     for x in lanc:
-        if x["categoria"] == REEMBOLSO:
+        if x["categoria"] in (REEMBOLSO, FATURA):
             continue
         k = x["data"].strftime("%Y-%m")
         g_, s_, f_ = meses.get(k, (0.0, 0.0, 0.0))
