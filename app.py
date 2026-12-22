@@ -401,7 +401,7 @@ saldo_marido = total_dele - recebido
 mes_dele = sum(x["valor"] * pct / 100 for x in divididos)
 def cartao_dias(cartao):
     k = "inter" if "Inter" in cartao else "mp"
-    return int(num(cfg.get(f"{k}_fecha"), 11)), int(num(cfg.get(f"{k}_vence"), 17 if k == "inter" else 18))
+    return int(num(cfg.get(f"{k}_fecha"), 11)), int(num(cfg.get(f"{k}_vence"), 18))
 
 
 def vencimento(cartao, d, categoria=""):
@@ -551,12 +551,10 @@ def dialogo_fatura():
                    "Corrija os valores, adicione ou apague linhas e salve. Se já adicionou alguma, apague a linha para não duplicar.")
         if "fat_df" not in st.session_state:
             st.session_state["fat_df"] = pd.DataFrame([
-                {"Cartão": "Cartão Inter", "Vence em": date(2027, 1, 17), "Valor": 476.39, "Descrição": "Parcelado Inter 1/4"},
-                {"Cartão": "Cartão Inter", "Vence em": date(2027, 1, 17), "Valor": 293.36, "Descrição": "Compras Inter"},
-                {"Cartão": "Cartão Inter", "Vence em": date(2027, 2, 17), "Valor": 338.50, "Descrição": "Parcelado Inter 2/4"},
-                {"Cartão": "Cartão Inter", "Vence em": date(2027, 3, 17), "Valor": 338.50, "Descrição": "Parcelado Inter 3/4"},
-                {"Cartão": "Cartão Inter", "Vence em": date(2027, 4, 17), "Valor": 199.00, "Descrição": "Parcelado Inter 4/4"},
-                {"Cartão": "Cartão Mercado Pago", "Vence em": date(2027, 1, 18), "Valor": 341.03, "Descrição": "Fatura Mercado Pago"},
+                {"Cartão": "Cartão Inter", "Vence em": date(2027, 1, 18), "Valor": 769.75, "Descrição": "Fatura Inter de janeiro"},
+                {"Cartão": "Cartão Mercado Pago", "Vence em": date(2027, 1, 18), "Valor": 620.88, "Descrição": "Fatura Mercado Pago de janeiro"},
+                {"Cartão": "Cartão Inter", "Vence em": date(2027, 2, 18), "Valor": 338.50, "Descrição": "Parcelas Inter (fev)"},
+                {"Cartão": "Cartão Inter", "Vence em": date(2027, 3, 18), "Valor": 338.50, "Descrição": "Parcelas Inter (mar)"},
             ])
         ed2 = st.data_editor(st.session_state["fat_df"], num_rows="dynamic", hide_index=True, width="stretch", key="fat_ed",
                              column_config={"Cartão": st.column_config.SelectboxColumn("Cartão", options=CARTOES, required=True),
@@ -574,7 +572,71 @@ def dialogo_fatura():
 
 TOPO = f"{MESES[hoje.month - 1]} de {hoje.year} · dia {hoje.day} de {dim}"
 
-tab_hoje, tab_din, tab_fut, tab_ext = st.tabs(["Hoje", "Meu dinheiro", "Futuro", "Extrato"])
+tab_hoje, tab_agenda, tab_cx, tab_d10, tab_din, tab_fut, tab_ext = st.tabs(["Hoje", "Agenda", "Caixinhas", "Dia 10", "Meu dinheiro", "Futuro", "Extrato"])
+
+
+# ================= AGENDA =================
+AG = [
+    ("DEZEMBRO", [("29/12", "Seguro da casa", "ele devolve dia 10", -36.0)]),
+    ("1ª QUINZENA · sem salário, usa o Dia a dia", [
+        ("02/01", "HBO", "ele devolve dia 10", -22.0),
+        ("09/01", "Disney+", "", -20.0),
+        ("10/01", "Seu marido te paga tudo", "contas 760,50 + casa 700 + gastos 975", 2435.50),
+        ("10/01", "Você paga as contas de dezembro", "água, luz, seguro do carro, condomínio, internet", -805.0),
+        ("11/01", "Parcela do PicPay", "paga com o dinheiro do dia 10", -160.93)]),
+    ("2ª QUINZENA", [
+        ("15/01", "Vale (salário parte 1)", "divide nas 3 caixinhas", 2900.0),
+        ("15/01", "Pilates", "só seu, mês que começa", -200.0),
+        ("18/01", "Faturas Inter e Mercado Pago", "769,75 + 620,88 · saem de Contas e cartão", -1390.63),
+        ("18/01", "Parcela do Nubank", "24 parcelas, a primeira em janeiro", -167.84),
+        ("20/01", "Prestação da casa", "paga com os 700 que ele deu", -700.0),
+        ("30/01", "Restante do salário (parte 2)", "divide nas 3 caixinhas", 2650.0)]),
+    ("FICA PARA FEVEREIRO", [("18/02", "Natação", "paga 15/01 no Inter, cai nessa fatura", -200.0)]),
+]
+with tab_agenda:
+    ent = sum(v for _, it in AG[:3] for *_, v in it if v > 0)
+    sai = -sum(v for _, it in AG[:3] for *_, v in it if v < 0)
+    st.markdown(f"<div class='card'><h4>Janeiro de 2027</h4><div class='rt'>Entra<b style='color:#0f766e'>{brl(ent)}</b></div>"
+                f"<div class='rt'>Sai<b style='color:#b42318'>{brl(sai)}</b></div><div class='rt'>Vai para o Futuro<b>≈ R$ 3.050,00</b></div>"
+                "<div class='sub'>Valores estimados: os de 15 e 30/01 mudam quando o holerite real chegar.</div></div>", unsafe_allow_html=True)
+    for tit, itens in AG:
+        corpo = ""
+        for d_, n_, det_, v_ in itens:
+            cor = "#0f766e" if v_ > 0 else "#b42318"
+            corpo += (f"<div class='row'><div class='rt'><span style='font-weight:700;color:#0f766e;min-width:2.9rem'>{d_}</span>{esc(n_)}"
+                      f"<b style='color:{cor}'>{'+' if v_ > 0 else '−'} {brl(abs(v_))}</b></div>"
+                      + (f"<div class='sub' style='margin-left:2.9rem'>{esc(det_)}</div>" if det_ else "") + "</div>")
+        cartao_html(tit, corpo)
+
+# ================= CAIXINHAS =================
+with tab_cx:
+    cartao_html("1 · Dia a dia", f"<div class='big' style='color:#0f766e'>{brl(orc)}/mês</div><div class='sub'>Gasolina, mercado, lazer, o que você gasta no Pix. Só aqui. Acabou o dinheiro, acabou o mês.</div>")
+    cartao_html("2 · Contas e cartão", "<div class='big' style='color:#b45309'>R$ 1.390,63 hoje</div><div class='sub'>Todo gasto no cartão move o valor para cá no mesmo dia. O que seu marido paga no dia 10 também entra aqui. Dessa caixinha saem as faturas, as contas e o pilates.</div>")
+    cartao_html("3 · Futuro", "<div class='big' style='color:#4338ca'>≈ R$ 3.050/mês</div><div class='sub'>Reserva de emergência, depois Ipanema, depois os R$ 50 mil. Você não mexe aqui no dia a dia.</div>")
+    st.markdown("<div class='sec'>Como dividir cada parte do salário</div>", unsafe_allow_html=True)
+    for tit, tot_, a_, b_, c_ in (("Dia 15 · vale", 2900, 400, 1100, 1400), ("Dia 30 · restante", 2650, 400, 600, 1650)):
+        barra = (f"<div style='width:{a_ / tot_ * 100:.1f}%;background:#0d9488'></div><div style='width:{b_ / tot_ * 100:.1f}%;background:#d97706'></div>"
+                 f"<div style='width:{c_ / tot_ * 100:.1f}%;background:#4f46e5'></div>")
+        cartao_html(f"{tit} · ≈ {brl(tot_)}", f"<div class='stack'>{barra}</div><div class='sub'>Dia a dia <b>{a_}</b> · Contas <b>{b_}</b> · Futuro <b>{c_}</b></div>")
+    cartao_html("Sua rotina em 3 passos", "<div class='sub' style='font-size:.95rem'>1. Salário caiu: divida nas 3 caixinhas.<br>2. Comprou no cartão: mova o valor para Contas e cartão.<br>3. Dia 10: ele paga, você quita tudo de uma vez.</div>")
+
+# ================= DIA 10 =================
+with tab_d10:
+    D10 = [("Metade das contas fixas", "água, luz, carro, condomínio, internet, Netflix, HBO, seguro, faxina", 760.50),
+           ("Prestação da casa", "vence dia 20, valor inteiro", 700.0),
+           ("Gastos de dezembro que você adiantou", "gasolina, pedágio, pedreiro, Alemão, Cassol, protetor de porta", 975.0)]
+    marcados = [st.session_state.get(f"d10_{i}", False) for i in range(3)]
+    rec = sum(v for (_, _, v), m in zip(D10, marcados) if m)
+    hero(VERDE, "Seu marido te paga", brl(sum(v for *_, v in D10)), f"Recebido até agora: {brl(rec)}", rec / sum(v for *_, v in D10), 0, "10 de janeiro · contas de dezembro")
+    st.markdown("<div class='sec'>O que ele te deve</div>", unsafe_allow_html=True)
+    for i, (n_, det_, v_) in enumerate(D10):
+        st.checkbox(f"{n_} · {brl(v_)}", key=f"d10_{i}", help=det_)
+    cartao_html("O que você paga nesse dia", "".join(linha("#b42318", n_, brl(v_)) for n_, v_ in
+        (("Água", 160), ("Luz", 250), ("Seguro do carro", 75), ("Condomínio", 200), ("Internet e celular", 120))) +
+        f"<div class='row'><div class='rt'><b style='margin-left:0'>Total</b><b>{brl(805)}</b></div></div>")
+    st.info("O dinheiro dele vai direto para Contas e cartão. Pagou tudo no mesmo dia, ninguém fica devendo.")
+    if st.button("✅ Registrar o que ele me pagou nos gastos divididos", width="stretch"):
+        dialogo_reembolso()
 
 # ================= HOJE =================
 with tab_hoje:
@@ -595,6 +657,11 @@ with tab_hoje:
         dialogo_gasto()
     if b2.button("💰 Guardei", width="stretch"):
         dialogo_guardei()
+
+    corpo_org = "<div class='sub' style='margin:0 0 6px 0'>Tire da reserva o que já tem destino até o dia 15/01, quando o vale cai. Marque quando fizer.</div>"
+    cartao_html("Organize uma vez, agora", corpo_org)
+    o1 = st.checkbox("Reserva → Dia a dia · R$ 756,50 (R$ 356,50 de dezembro + R$ 400 de 1 a 14/01)", key="org1")
+    o2 = st.checkbox("Reserva → Contas e cartão · R$ 286,00 (seguro da casa, faxina, HBO, Disney+, Netflix)", key="org2")
 
     if cartao_pendente > 0.005:
         itens_f = sorted(((v, c, a) for c, f in abertas.items() for v, a in f.items() if (v - hoje).days <= PRAZO_SEPARAR), key=lambda t: t[0])
