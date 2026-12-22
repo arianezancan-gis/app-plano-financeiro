@@ -11,10 +11,12 @@ from gspread.utils import ValueRenderOption
 
 st.set_page_config(page_title="Meu dinheiro", page_icon="💰", layout="centered")
 
-CATEGORIAS = ["Combustível", "Lazer e restaurantes", "Saúde", "Compras e roupas", "Casa", "Presentes", "Outros", "Férias", "Contas fixas", "Reforma"]
+CATEGORIAS = ["Combustível", "Lazer e restaurantes", "Saúde", "Compras e roupas", "Casa", "Presentes", "Outros", "Férias", "Faxina", "Contas fixas", "Reforma"]
 GUARDEI = "Guardei"
 FERIAS = "Férias"
-FORA = (GUARDEI, FERIAS, "Contas fixas", "Reforma")  # não entram nos R$ 800 do dia a dia
+REEMBOLSO = "Recebi do marido"
+EXTRAS = ("Faxina", "Contas fixas", "Reforma")
+FORA = (GUARDEI, FERIAS, REEMBOLSO) + EXTRAS  # não entram nos R$ 800 do dia a dia
 MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
 VERDE, AMBAR, VERM = "linear-gradient(135deg,#0f766e,#0d9488)", "linear-gradient(135deg,#b45309,#d97706)", "linear-gradient(135deg,#b42318,#dc2626)"
 C_FIXO, C_ANUAL, C_DIA, C_DIVIDA, C_INVEST, C_FERIAS = "#64748b", "#94a3b8", "#f59e0b", "#ef4444", "#0f766e", "#0ea5e9"
@@ -326,12 +328,19 @@ ferias_ano = sum(meu(x) for x in lanc if x["categoria"] == FERIAS and x["data"].
 aportes = [x for x in do_mes if x["categoria"] == GUARDEI]
 fora_cat = {}
 for x in do_mes:
-    if x["categoria"] in ("Contas fixas", "Reforma"):
+    if x["categoria"] in EXTRAS:
         fora_cat[x["categoria"]] = fora_cat.get(x["categoria"], 0.0) + meu(x)
 gasto = sum(meu(x) for x in gastos)
 guardado = sum(x["valor"] for x in aportes)
 restante = orc - gasto
 investir_plano = plano_valor("Investir por mês (2027)") or 0.0
+divididos = [x for x in do_mes if x["dividido"] and x["categoria"] not in (GUARDEI, REEMBOLSO)]
+total_dele = sum(x["valor"] * pct / 100 for x in lanc if x["dividido"] and x["categoria"] not in (GUARDEI, REEMBOLSO))
+recebido = sum(x["valor"] for x in lanc if x["categoria"] == REEMBOLSO)
+saldo_marido = total_dele - recebido
+mes_dele = sum(x["valor"] * pct / 100 for x in divididos)
+faxina_pago = sum(x["valor"] for x in do_mes if x["categoria"] == "Faxina")
+faxina_total = num(cfg.get("faxina_mensal"), 600)
 fixos = plano_valor("Fixos mensais")
 anuais = plano_valor("Anuais")
 dividas_mes = plano_valor("Dívidas em 2027")
@@ -375,6 +384,21 @@ def dialogo_guardei():
         else:
             adicionar(hoje, GUARDEI, "Aporte", g, False)
             st.session_state["aviso"] = f"{brl(g)} guardados"
+            st.rerun()
+
+
+@st.dialog("Seu marido te pagou")
+def dialogo_reembolso():
+    st.caption("Registre o que ele devolveu. O saldo que ele te deve diminui.")
+    with st.form("form_reemb", border=False):
+        g = st.number_input("Quanto ele pagou? (R$)", min_value=0.0, step=10.0, value=max(round(saldo_marido, 2), 0.0), format="%.2f")
+        ok = st.form_submit_button("Salvar", type="primary", width="stretch")
+    if ok:
+        if g <= 0:
+            st.error("Digite o valor.")
+        else:
+            adicionar(hoje, REEMBOLSO, "Reembolso", g, False)
+            st.session_state["aviso"] = f"{brl(g)} recebidos do marido"
             st.rerun()
 
 
@@ -440,18 +464,29 @@ with tab_hoje:
                                        ferias_ano / orc_ferias if orc_ferias else None,
                                        f"Gastou {brl(ferias_ano)} · restam {brl(max(orc_ferias - ferias_ano, 0))}. Use a categoria Férias ao lançar."))
 
-    divididos = [x for x in do_mes if x["dividido"] and x["categoria"] != GUARDEI]
-    if divididos:
-        total_d = sum(x["valor"] for x in divididos)
-        st.markdown(f"<div class='card'><h4>Seu marido te deve</h4><div class='big'>{brl(total_d * pct / 100)}</div>"
-                    f"<div class='sub'>{pct:.0f}% de {brl(total_d)} em {len(divididos)} gasto(s) divididos este mês</div></div>",
-                    unsafe_allow_html=True)
-        with st.expander("Ver lista para enviar a ele"):
-            texto = f"Gastos divididos {hoje.month:02d}/{hoje.year}\n" + "\n".join(
-                f"{x['data']:%d/%m} {x['descricao'] or x['categoria']}: {brl(x['valor'])}"
-                for x in sorted(divididos, key=lambda x: x["data"])
-            ) + f"\nTotal: {brl(total_d)}\nParte dele ({pct:.0f}%): {brl(total_d * pct / 100)}"
-            st.code(texto, language=None)
+    if faxina_pago:
+        cartao_html("Faxina do mês", linha(C_FIXO, "Você pagou", brl(faxina_pago), min(faxina_pago / faxina_total, 1) if faxina_total else None,
+                                           f"de {brl(faxina_total)} no mês. A parte dele é fixa: {brl(faxina_total / 2)}."))
+
+    if divididos or abs(saldo_marido) > 0.005:
+        st.markdown(f"<div class='card'><h4>Seu marido te deve</h4><div class='big'>{brl(saldo_marido)}</div>"
+                    f"<div class='sub'>Este mês: {brl(mes_dele)} em {len(divididos)} gasto(s) divididos · "
+                    f"total dele {brl(total_dele)}, já pagou {brl(recebido)}</div></div>", unsafe_allow_html=True)
+        if saldo_marido > 0.005 and st.button("✅ Ele me pagou", width="stretch"):
+            dialogo_reembolso()
+        if divididos:
+            with st.expander("Ver lista do mês para enviar a ele"):
+                grupos = {}
+                for x in sorted(divididos, key=lambda x: x["data"]):
+                    grupos.setdefault(x["categoria"], []).append(x)
+                linhas = [f"Gastos divididos {hoje.month:02d}/{hoje.year}"]
+                for cat_, itens in grupos.items():
+                    linhas.append(f"\n{cat_}")
+                    linhas += [f"  {x['descricao'] or cat_}: {brl(x['valor'])}" for x in itens]
+                    linhas.append(f"  Subtotal: {brl(sum(x['valor'] for x in itens))}")
+                tot_m = sum(x["valor"] for x in divididos)
+                linhas.append(f"\nTotal: {brl(tot_m)}\nParte dele ({pct:.0f}%): {brl(tot_m * pct / 100)}")
+                st.code("\n".join(linhas), language=None)
 
 # ================= MEU DINHEIRO =================
 with tab_din:
@@ -592,9 +627,9 @@ with tab_ext:
     if not do_mes:
         st.caption("Nada lançado ainda.")
     for x in do_mes:
-        guard = x["categoria"] == GUARDEI
+        guard = x["categoria"] in (GUARDEI, REEMBOLSO)
         a, b, c = st.columns([6, 4, 1], vertical_alignment="center")
-        a.markdown(f"{'💰 ' if guard else ''}**{x['descricao'] or x['categoria']}**  \n"
+        a.markdown(f"{'💰 ' if x['categoria'] == GUARDEI else '💵 ' if x['categoria'] == REEMBOLSO else ''}**{x['descricao'] or x['categoria']}**  \n"
                    f"<span style='font-size:.8rem;opacity:.7'>{x['data']:%d/%m} · {x['categoria']}{' · dividido' if x['dividido'] else ''}</span>",
                    unsafe_allow_html=True)
         b.markdown(f"<div style='text-align:right;font-weight:700'>{brl(x['valor'])}</div>", unsafe_allow_html=True)
@@ -605,6 +640,8 @@ with tab_ext:
     st.markdown("<div class='sec'>Mês a mês</div>", unsafe_allow_html=True)
     meses = {}
     for x in lanc:
+        if x["categoria"] == REEMBOLSO:
+            continue
         k = x["data"].strftime("%Y-%m")
         g_, s_, f_ = meses.get(k, (0.0, 0.0, 0.0))
         if x["categoria"] == GUARDEI:
