@@ -572,7 +572,9 @@ def dialogo_fatura():
 
 TOPO = f"{MESES[hoje.month - 1]} de {hoje.year} · dia {hoje.day} de {dim}"
 
-tab_hoje, tab_agenda, tab_cx, tab_d10, tab_din, tab_fut, tab_ext = st.tabs(["Hoje", "Agenda", "Caixinhas", "Dia 10", "Meu dinheiro", "Futuro", "Extrato"])
+tab_hoje, tab_agenda = st.tabs(["Hoje", "Agenda"])
+with st.expander("Outras telas · não precisa agora"):
+    tab_cx, tab_d10, tab_din, tab_fut, tab_ext = st.tabs(["Caixinhas", "Dia 10", "Meu dinheiro", "Futuro", "Extrato"])
 
 
 # ================= AGENDA =================
@@ -680,67 +682,68 @@ with tab_hoje:
     if st.button("💳 Faturas do cartão", width="stretch"):
         dialogo_fatura()
 
-    # para onde foi
-    cats = {}
-    for x in gastos:
-        cats[x["categoria"]] = cats.get(x["categoria"], 0.0) + meu(x)
-    if cats:
-        tot = sum(cats.values())
-        corpo = "".join(linha(C_DIA, c, brl(v), v / tot, f"{v / tot:.0%} do que você gastou") for c, v in sorted(cats.items(), key=lambda kv: -kv[1]))
-        cartao_html("Para onde foi o dinheiro este mês", corpo)
-    else:
-        cartao_html("Para onde foi o dinheiro este mês", "<div class='sub'>Nada lançado ainda. Toque em Lançar gasto.</div>")
+    with st.expander("Ver mais detalhes (não precisa agora)"):
+        # para onde foi
+        cats = {}
+        for x in gastos:
+            cats[x["categoria"]] = cats.get(x["categoria"], 0.0) + meu(x)
+        if cats:
+            tot = sum(cats.values())
+            corpo = "".join(linha(C_DIA, c, brl(v), v / tot, f"{v / tot:.0%} do que você gastou") for c, v in sorted(cats.items(), key=lambda kv: -kv[1]))
+            cartao_html("Para onde foi o dinheiro este mês", corpo)
+        else:
+            cartao_html("Para onde foi o dinheiro este mês", "<div class='sub'>Nada lançado ainda. Toque em Lançar gasto.</div>")
 
-    if fora_cat:
-        cartao_html("Fora do orçamento do dia a dia", "".join(
-            linha(C_FIXO, c, brl(v), None, "Sua parte deste mês. Não desconta dos R$ 800.") for c, v in fora_cat.items()))
+        if fora_cat:
+            cartao_html("Fora do orçamento do dia a dia", "".join(
+                linha(C_FIXO, c, brl(v), None, "Sua parte deste mês. Não desconta dos R$ 800.") for c, v in fora_cat.items()))
 
-    # divisão do salário
-    partes = [("Contas fixas", fixos, C_FIXO), ("Anuais (carro, IPTU)", anuais, C_ANUAL), ("Dia a dia", orc, C_DIA),
-              ("Dívidas parceladas", dividas_mes, C_DIVIDA), ("Investir", investir_plano, C_INVEST)]
-    partes = [(n, v, c) for n, v, c in partes if v]
-    if partes:
-        total = sum(v for _, v, _ in partes)
-        barra = "".join(f"<div style='width:{v / total * 100:.2f}%;background:{c}'></div>" for _, v, c in partes)
-        corpo = f"<div class='stack'>{barra}</div>"
-        subs = {
-            "Dia a dia": (gasto / orc if orc else None, f"Gastou {brl(gasto)} · restam {brl(max(restante, 0))}"),
-            "Investir": (guardado / investir_plano if investir_plano else None,
-                         f"Guardou {brl(guardado)} neste mês" if guardado else "Ainda não registrou o que guardou"),
-        }
-        for n, v, c in partes:
-            p_, s_ = subs.get(n, (None, ""))
-            corpo += linha(c, n, brl(v), p_, s_)
-        cabecalho = f"Seu salário de {brl(total)} dividido"
-        cartao_html(cabecalho, corpo)
+        # divisão do salário
+        partes = [("Contas fixas", fixos, C_FIXO), ("Anuais (carro, IPTU)", anuais, C_ANUAL), ("Dia a dia", orc, C_DIA),
+                  ("Dívidas parceladas", dividas_mes, C_DIVIDA), ("Investir", investir_plano, C_INVEST)]
+        partes = [(n, v, c) for n, v, c in partes if v]
+        if partes:
+            total = sum(v for _, v, _ in partes)
+            barra = "".join(f"<div style='width:{v / total * 100:.2f}%;background:{c}'></div>" for _, v, c in partes)
+            corpo = f"<div class='stack'>{barra}</div>"
+            subs = {
+                "Dia a dia": (gasto / orc if orc else None, f"Gastou {brl(gasto)} · restam {brl(max(restante, 0))}"),
+                "Investir": (guardado / investir_plano if investir_plano else None,
+                             f"Guardou {brl(guardado)} neste mês" if guardado else "Ainda não registrou o que guardou"),
+            }
+            for n, v, c in partes:
+                p_, s_ = subs.get(n, (None, ""))
+                corpo += linha(c, n, brl(v), p_, s_)
+            cabecalho = f"Seu salário de {brl(total)} dividido"
+            cartao_html(cabecalho, corpo)
 
-    cartao_html("Férias do ano", linha(C_FERIAS, f"Verba de férias de {hoje.year}", brl(orc_ferias),
-                                       ferias_ano / orc_ferias if orc_ferias else None,
-                                       f"Gastou {brl(ferias_ano)} · restam {brl(max(orc_ferias - ferias_ano, 0))}. Use a categoria Férias ao lançar."))
+        cartao_html("Férias do ano", linha(C_FERIAS, f"Verba de férias de {hoje.year}", brl(orc_ferias),
+                                           ferias_ano / orc_ferias if orc_ferias else None,
+                                           f"Gastou {brl(ferias_ano)} · restam {brl(max(orc_ferias - ferias_ano, 0))}. Use a categoria Férias ao lançar."))
 
-    if faxina_pago:
-        cartao_html("Faxina do mês", linha(C_FIXO, "Você pagou", brl(faxina_pago), min(faxina_pago / faxina_total, 1) if faxina_total else None,
-                                           f"de {brl(faxina_total)} no mês. A parte dele é fixa: {brl(faxina_total / 2)}."))
+        if faxina_pago:
+            cartao_html("Faxina do mês", linha(C_FIXO, "Você pagou", brl(faxina_pago), min(faxina_pago / faxina_total, 1) if faxina_total else None,
+                                               f"de {brl(faxina_total)} no mês. A parte dele é fixa: {brl(faxina_total / 2)}."))
 
-    if divididos or abs(saldo_marido) > 0.005:
-        st.markdown(f"<div class='card'><h4>Seu marido te deve</h4><div class='big'>{brl(saldo_marido)}</div>"
-                    f"<div class='sub'>Este mês: {brl(mes_dele)} em {len(divididos)} gasto(s) divididos · "
-                    f"total dele {brl(total_dele)}, já pagou {brl(recebido)}</div></div>", unsafe_allow_html=True)
-        if saldo_marido > 0.005 and st.button("✅ Ele me pagou", width="stretch"):
-            dialogo_reembolso()
-        if divididos:
-            with st.expander("Ver lista do mês para enviar a ele"):
-                grupos = {}
-                for x in sorted(divididos, key=lambda x: x["data"]):
-                    grupos.setdefault(x["categoria"], []).append(x)
-                linhas = [f"Gastos divididos {hoje.month:02d}/{hoje.year}"]
-                for cat_, itens in grupos.items():
-                    linhas.append(f"\n{cat_}")
-                    linhas += [f"  {x['descricao'] or cat_}: {brl(x['valor'])}" for x in itens]
-                    linhas.append(f"  Subtotal: {brl(sum(x['valor'] for x in itens))}")
-                tot_m = sum(x["valor"] for x in divididos)
-                linhas.append(f"\nTotal: {brl(tot_m)}\nParte dele ({pct:.0f}%): {brl(tot_m * pct / 100)}")
-                st.code("\n".join(linhas), language=None)
+        if divididos or abs(saldo_marido) > 0.005:
+            st.markdown(f"<div class='card'><h4>Seu marido te deve</h4><div class='big'>{brl(saldo_marido)}</div>"
+                        f"<div class='sub'>Este mês: {brl(mes_dele)} em {len(divididos)} gasto(s) divididos · "
+                        f"total dele {brl(total_dele)}, já pagou {brl(recebido)}</div></div>", unsafe_allow_html=True)
+            if saldo_marido > 0.005 and st.button("✅ Ele me pagou", width="stretch"):
+                dialogo_reembolso()
+            if divididos:
+                with st.expander("Ver lista do mês para enviar a ele"):
+                    grupos = {}
+                    for x in sorted(divididos, key=lambda x: x["data"]):
+                        grupos.setdefault(x["categoria"], []).append(x)
+                    linhas = [f"Gastos divididos {hoje.month:02d}/{hoje.year}"]
+                    for cat_, itens in grupos.items():
+                        linhas.append(f"\n{cat_}")
+                        linhas += [f"  {x['descricao'] or cat_}: {brl(x['valor'])}" for x in itens]
+                        linhas.append(f"  Subtotal: {brl(sum(x['valor'] for x in itens))}")
+                    tot_m = sum(x["valor"] for x in divididos)
+                    linhas.append(f"\nTotal: {brl(tot_m)}\nParte dele ({pct:.0f}%): {brl(tot_m * pct / 100)}")
+                    st.code("\n".join(linhas), language=None)
 
 # ================= MEU DINHEIRO =================
 with tab_din:
