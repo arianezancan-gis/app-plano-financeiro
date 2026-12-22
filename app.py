@@ -1,4 +1,5 @@
 import calendar
+import hmac
 import time
 from datetime import date, timedelta
 
@@ -154,11 +155,37 @@ def mostrar_aba(nome):
         st.dataframe(df, hide_index=True, width='stretch')
 
 
-# ---------- senha opcional ----------
-if "senha_app" in st.secrets:
+# ---------- acesso: login Google (só os e-mails permitidos) ou senha ----------
+def e_lista(x):
+    if isinstance(x, str):
+        x = [x]
+    return [str(e).strip().lower() for e in x]
+
+
+usa_google = "auth" in st.secrets
+usa_senha = "senha_app" in st.secrets
+
+if not (usa_google or usa_senha):
+    st.error("Por segurança, o app só abre com acesso configurado. Coloque senha_app (ou o login Google) nos Secrets.")
+    st.stop()
+
+if usa_google:
+    if not getattr(st.user, "is_logged_in", False):
+        st.title("💰 Meu plano financeiro")
+        st.button("Entrar com Google", on_click=st.login)
+        st.stop()
+    permitidos = e_lista(st.secrets.get("emails_permitidos", []))
+    email = str(getattr(st.user, "email", "") or "").lower()
+    if email not in permitidos or getattr(st.user, "email_verified", True) is False:
+        st.error("Este e-mail não tem acesso ao app.")
+        st.button("Sair", on_click=st.logout)
+        st.stop()
+    st.sidebar.write(email)
+    st.sidebar.button("Sair", on_click=st.logout)
+else:
     if st.session_state.get("ok") is not True:
         s = st.text_input("Senha", type="password")
-        if s and s == st.secrets["senha_app"]:
+        if s and hmac.compare_digest(s, str(st.secrets["senha_app"])):
             st.session_state["ok"] = True
             st.rerun()
         st.stop()
