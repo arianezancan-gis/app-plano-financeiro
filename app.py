@@ -10,8 +10,9 @@ from gspread.utils import ValueRenderOption
 
 st.set_page_config(page_title="Meu dinheiro", page_icon="💰", layout="centered")
 
-CATEGORIAS = ["Combustível", "Lazer e restaurantes", "Saúde", "Compras e roupas", "Casa", "Presentes", "Outros"]
+CATEGORIAS = ["Combustível", "Lazer e restaurantes", "Saúde", "Compras e roupas", "Casa", "Presentes", "Outros", "Férias"]
 GUARDEI = "Guardei"
+FERIAS = "Férias"
 MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
 VERDE, AMBAR, VERM = "#0f766e", "#b45309", "#b42318"
 UNF = ValueRenderOption.unformatted
@@ -246,7 +247,9 @@ def meu(x):
 
 do_mes = sorted([x for x in lanc if (x["data"].year, x["data"].month) == (hoje.year, hoje.month)],
                 key=lambda x: x["data"], reverse=True)
-gastos = [x for x in do_mes if x["categoria"] != GUARDEI]
+gastos = [x for x in do_mes if x["categoria"] not in (GUARDEI, FERIAS)]
+orc_ferias = num(cfg.get("orcamento_ferias_ano"), 3000)
+ferias_ano = sum(meu(x) for x in lanc if x["categoria"] == FERIAS and x["data"].year == hoje.year)
 aportes = [x for x in do_mes if x["categoria"] == GUARDEI]
 gasto = sum(meu(x) for x in gastos)
 guardado = sum(x["valor"] for x in aportes)
@@ -287,6 +290,7 @@ with tab_hoje:
         desc = st.text_input("O que foi? (opcional)")
         div = st.checkbox(f"Dividir com o marido ({pct:.0f}% dele)")
         d = st.date_input("Data", hoje, format="DD/MM/YYYY")
+        st.caption("Gastos de viagem e passeio: use a categoria Férias. Eles saem da verba de férias do ano, não dos R$ 800.")
         if st.form_submit_button("Lançar", type="primary", width='stretch') and v > 0:
             adicionar(d, cat, desc, v, div)
             st.session_state["aviso"] = f"Lançado: {brl(v)}"
@@ -298,6 +302,9 @@ with tab_hoje:
     envelope("📈", "Investir", investir_plano,
              f"Guardei {brl(guardado)} neste mês" if guardado else "Ainda não registrei o que guardei neste mês",
              guardado / investir_plano if investir_plano else None)
+    envelope("🏖️", "Férias do ano", orc_ferias,
+             f"Gastei {brl(ferias_ano)} em {hoje.year} · restam {brl(max(orc_ferias - ferias_ano, 0))}",
+             ferias_ano / orc_ferias if orc_ferias else None)
     with st.expander("Registrar que guardei dinheiro"):
         g = st.number_input("Quanto guardei (R$)", min_value=0.0, step=50.0, format="%.2f", key="g")
         if st.button("Registrar aporte") and g > 0:
@@ -338,41 +345,72 @@ with tab_hoje:
 
 # ================= MEU PLANO =================
 with tab_plano:
-    patrimonio = valor_linha("Patrimonio", "Total disponível", 2) or 0.0
+    prezo = 0.0   # CDBs sem liquidez
+    liquido = 0.0
+    for r in ler("Patrimonio"):
+        if r and len(r) > 2 and isinstance(r[2], (int, float)):
+            nome = str(r[0])
+            if nome.startswith("Total") or nome.startswith("Cofrinhos"):
+                break
+            if nome.upper().startswith("CDB"):
+                prezo += float(r[2])
+            else:
+                liquido += float(r[2])
     fundo = valor_linha("Dividas", "Total Ipanema", 3) or 0.0
-    meta_res = plano_valor("Reserva de emergência") or 0.0
     meta_pat = num(cfg.get("meta_patrimonio"), 50000)
-    separa = st.toggle("Estou guardando o dinheiro para quitar as dívidas da Ipanema",
+    meses_res = num(cfg.get("reserva_meses"), 6)
+    custo_mes = (plano_valor("Fixos mensais") or 0) + (plano_valor("Anuais") or 0) + orc
+    res_full = meses_res * custo_mes
+    separa = st.toggle("Depois da reserva, juntar para quitar a Ipanema",
                        value=str(cfg.get("reservar_ipanema", "sim")).lower() != "nao")
     if separa != (str(cfg.get("reservar_ipanema", "sim")).lower() != "nao"):
         salvar_config({"reservar_ipanema": "sim" if separa else "nao"})
         st.rerun()
-    livre = patrimonio - (fundo if separa else 0.0)
+    fundo_ef = fundo if separa else 0.0
 
-    st.subheader("Reserva de emergência")
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Tenho guardado", brl(patrimonio))
-    c2.metric("Separado p/ Ipanema", brl(fundo if separa else 0))
-    c3.metric("Livre p/ reserva", brl(max(livre, 0)))
-    if meta_res:
-        st.progress(min(1.0, max(0.0, livre / meta_res)), text=f"{brl(max(livre, 0))} de {brl(meta_res)} (6 meses de gastos)")
-    st.subheader("Rumo aos R$ 50 mil")
-    st.progress(min(1.0, max(0.0, livre / meta_pat)) if meta_pat else 0.0, text=f"{brl(max(livre, 0))} de {brl(meta_pat)}")
-    if investir_plano and livre < meta_pat:
-        st.caption(f"Guardando {brl(investir_plano)} por mês, sem contar rendimento, faltam cerca de "
-                   f"{int((meta_pat - max(livre, 0)) / investir_plano) + 1} meses.")
+    a1 = min(max(liquido, 0.0), res_full)          # 1. reserva
+    a2 = min(max(liquido - a1, 0.0), fundo_ef)     # 2. Ipanema, só depois da reserva
+    sobra = max(liquido - a1 - a2, 0.0)
+
+    c1_, c2_ = st.columns(2)
+    c1_.metric("Dinheiro disponível", brl(liquido))
+    c2_.metric("Preso em CDBs", brl(prezo))
+    st.caption("Ordem: 1) reserva de emergência completa, 2) quitar a Ipanema, 3) rumo à meta. "
+               "Os CDBs não têm liquidez, então não contam na reserva.")
+    st.write(f"**1. Reserva de emergência ({meses_res:.0f} meses de gastos)**: {brl(a1)} de {brl(res_full)}")
+    st.progress(min(1.0, a1 / res_full) if res_full else 0.0)
+    if separa:
+        st.write(f"**2. Quitar a Ipanema (com desconto)**: {brl(a2)} de {brl(fundo_ef)}")
+        st.progress(min(1.0, a2 / fundo_ef) if fundo_ef else 0.0)
+    st.write(f"**3. Rumo aos {brl(meta_pat)}**: {brl(sobra + prezo)} (inclui os CDBs)")
+    st.progress(min(1.0, (sobra + prezo) / meta_pat) if meta_pat else 0.0)
+    if investir_plano:
+        falta1 = max(res_full - a1, 0)
+        if falta1 > 0:
+            st.caption(f"Para completar a reserva faltam {brl(falta1)}: cerca de {int(-(-falta1 // investir_plano))} meses guardando "
+                       f"{brl(investir_plano)} por mês. Em jan/27 a fatura do cartão e o Inter reduzem esse valor.")
+        elif separa and fundo_ef - a2 > 0:
+            falta2 = fundo_ef - a2
+            st.caption(f"Reserva completa. Para a Ipanema faltam {brl(falta2)}: cerca de {int(-(-falta2 // investir_plano))} meses.")
 
     st.subheader("Mês a mês")
     meses = {}
     for x in lanc:
         k = x["data"].strftime("%Y-%m")
-        g_, s_ = meses.get(k, (0.0, 0.0))
-        meses[k] = (g_, s_ + x["valor"]) if x["categoria"] == GUARDEI else (g_ + meu(x), s_)
+        g_, s_, f_ = meses.get(k, (0.0, 0.0, 0.0))
+        if x["categoria"] == GUARDEI:
+            s_ += x["valor"]
+        elif x["categoria"] == FERIAS:
+            f_ += meu(x)
+        else:
+            g_ += meu(x)
+        meses[k] = (g_, s_, f_)
     if meses:
         ks = sorted(meses, reverse=True)
         st.dataframe(pd.DataFrame({"Mês": [f"{k[5:]}/{k[:4]}" for k in ks],
                                    "Gastei": [brl(meses[k][0]) for k in ks],
                                    "Sobrou do orçamento": [brl(orc - meses[k][0]) for k in ks],
+                                   "Férias": [brl(meses[k][2]) for k in ks],
                                    "Guardei": [brl(meses[k][1]) for k in ks]}),
                      hide_index=True, width="stretch")
     for aba, rot in [("Fixos", "Contas fixas"), ("Anuais", "Gastos anuais"), ("Dividas", "Dívidas"), ("Patrimonio", "Onde está o dinheiro")]:
