@@ -11,9 +11,10 @@ from gspread.utils import ValueRenderOption
 
 st.set_page_config(page_title="Meu dinheiro", page_icon="💰", layout="centered")
 
-CATEGORIAS = ["Combustível", "Lazer e restaurantes", "Saúde", "Compras e roupas", "Casa", "Presentes", "Outros", "Férias"]
+CATEGORIAS = ["Combustível", "Lazer e restaurantes", "Saúde", "Compras e roupas", "Casa", "Presentes", "Outros", "Férias", "Contas fixas", "Reforma"]
 GUARDEI = "Guardei"
 FERIAS = "Férias"
+FORA = (GUARDEI, FERIAS, "Contas fixas", "Reforma")  # não entram nos R$ 800 do dia a dia
 MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
 VERDE, AMBAR, VERM = "linear-gradient(135deg,#0f766e,#0d9488)", "linear-gradient(135deg,#b45309,#d97706)", "linear-gradient(135deg,#b42318,#dc2626)"
 C_FIXO, C_ANUAL, C_DIA, C_DIVIDA, C_INVEST, C_FERIAS = "#64748b", "#94a3b8", "#f59e0b", "#ef4444", "#0f766e", "#0ea5e9"
@@ -319,10 +320,14 @@ def meu(x):
 
 do_mes = sorted([x for x in lanc if (x["data"].year, x["data"].month) == (hoje.year, hoje.month)],
                 key=lambda x: (x["data"], x["id"]), reverse=True)
-gastos = [x for x in do_mes if x["categoria"] not in (GUARDEI, FERIAS)]
+gastos = [x for x in do_mes if x["categoria"] not in FORA]
 orc_ferias = num(cfg.get("orcamento_ferias_ano"), 3000)
 ferias_ano = sum(meu(x) for x in lanc if x["categoria"] == FERIAS and x["data"].year == hoje.year)
 aportes = [x for x in do_mes if x["categoria"] == GUARDEI]
+fora_cat = {}
+for x in do_mes:
+    if x["categoria"] in ("Contas fixas", "Reforma"):
+        fora_cat[x["categoria"]] = fora_cat.get(x["categoria"], 0.0) + meu(x)
 gasto = sum(meu(x) for x in gastos)
 guardado = sum(x["valor"] for x in aportes)
 restante = orc - gasto
@@ -408,6 +413,10 @@ with tab_hoje:
     else:
         cartao_html("Para onde foi o dinheiro este mês", "<div class='sub'>Nada lançado ainda. Toque em Lançar gasto.</div>")
 
+    if fora_cat:
+        cartao_html("Fora do orçamento do dia a dia", "".join(
+            linha(C_FIXO, c, brl(v), None, "Sua parte deste mês. Não desconta dos R$ 800.") for c, v in fora_cat.items()))
+
     # divisão do salário
     partes = [("Contas fixas", fixos, C_FIXO), ("Anuais (carro, IPTU)", anuais, C_ANUAL), ("Dia a dia", orc, C_DIA),
               ("Dívidas parceladas", dividas_mes, C_DIVIDA), ("Investir", investir_plano, C_INVEST)]
@@ -431,7 +440,7 @@ with tab_hoje:
                                        ferias_ano / orc_ferias if orc_ferias else None,
                                        f"Gastou {brl(ferias_ano)} · restam {brl(max(orc_ferias - ferias_ano, 0))}. Use a categoria Férias ao lançar."))
 
-    divididos = [x for x in gastos if x["dividido"]]
+    divididos = [x for x in do_mes if x["dividido"] and x["categoria"] != GUARDEI]
     if divididos:
         total_d = sum(x["valor"] for x in divididos)
         st.markdown(f"<div class='card'><h4>Seu marido te deve</h4><div class='big'>{brl(total_d * pct / 100)}</div>"
@@ -600,7 +609,7 @@ with tab_ext:
         g_, s_, f_ = meses.get(k, (0.0, 0.0, 0.0))
         if x["categoria"] == GUARDEI:
             s_ += x["valor"]
-        elif x["categoria"] == FERIAS:
+        elif x["categoria"] in FORA:
             f_ += meu(x)
         else:
             g_ += meu(x)
@@ -610,7 +619,7 @@ with tab_ext:
         st.dataframe(pd.DataFrame({"Mês": [f"{k[5:]}/{k[:4]}" for k in ks],
                                    "Gastei": [brl(meses[k][0]) for k in ks],
                                    "Sobrou": [brl(orc - meses[k][0]) for k in ks],
-                                   "Férias": [brl(meses[k][2]) for k in ks],
+                                   "Fora do orçamento": [brl(meses[k][2]) for k in ks],
                                    "Guardei": [brl(meses[k][1]) for k in ks]}),
                      hide_index=True, width="stretch")
     for aba, rot in [("Fixos", "Contas fixas"), ("Anuais", "Gastos anuais"), ("Dividas", "Dívidas (planilha)"), ("Patrimonio", "Patrimônio (planilha)")]:
