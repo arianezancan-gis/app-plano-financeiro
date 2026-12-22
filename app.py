@@ -1,6 +1,7 @@
 import calendar
 import hmac
 import html
+import re
 import time
 from datetime import date, timedelta
 
@@ -79,14 +80,14 @@ def limpar():
 
 def lancamentos():
     itens = []
-    for r in ler("Lancamentos")[1:]:
+    for n_linha, r in enumerate(ler("Lancamentos")[1:], 2):
         r = list(r) + [""] * (8 - len(r))
         if str(r[0]).strip() == "":
             continue
         d = para_data(r[1])
         if d is None:
             continue
-        itens.append({"id": id_norm(r[0]), "data": d, "categoria": r[2], "descricao": r[3],
+        itens.append({"id": id_norm(r[0]), "linha": n_linha, "data": d, "categoria": r[2], "descricao": r[3],
                       "valor": num(r[4]), "dividido": str(r[5]).strip().lower() == "sim",
                       "pag": str(r[7]).strip() or PAGAMENTOS[0]})
     return itens
@@ -116,12 +117,66 @@ def adicionar(d, cat, desc, valor, dividido, pag=PAGAMENTOS[0]):
     limpar()
 
 
-def apagar(id_):
+def adicionar_varios(linhas):
+    """linhas: lista de (data, categoria, descricao, valor, dividido, pagamento). Uma única chamada à planilha."""
+    base = int(time.time() * 1000)
+    valores = [[base + i, d.isoformat(), c, desc, float(v), "sim" if dv else "nao", "Ariane", pag]
+               for i, (d, c, desc, v, dv, pag) in enumerate(linhas)]
+    if valores:
+        conectar().worksheet("Lancamentos").append_rows(valores, value_input_option="RAW")
+    limpar()
+
+
+def parse_valor(t):
+    t = t.replace("R$", "").strip()
+    if "," in t:
+        t = t.replace(".", "").replace(",", ".")
+    elif re.fullmatch(r"\d{1,3}(\.\d{3})+", t):
+        t = t.replace(".", "")
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def parse_lista(texto):
+    """Cada linha: descrição e valor no fim ('Gasolina 150,00'). Linhas sem valor (títulos) são ignoradas."""
+    saida = []
+    for ln in texto.splitlines():
+        m = re.match(r"^(.*?)[\s:\-–]*(?:R\$\s*)?(\d[\d.,]*)\s*$", ln.strip())
+        if not m or not m.group(1).strip():
+            continue
+        v = parse_valor(m.group(2))
+        if v:
+            saida.append((m.group(1).strip(), v))
+    return saida
+
+
+PALAVRAS = [
+    ("Combustível", ("gasolina", "combust", "etanol", "diesel", "posto", "pedágio", "pedagio", "estacionamento")),
+    ("Faxina", ("faxina", "diarista")),
+    ("Reforma", ("pedreiro", "cassol", "obra", "tinta", "cimento", "reforma", "encanador", "eletricista", "material")),
+    ("Saúde", ("farmácia", "farmacia", "remédio", "remedio", "consulta", "dentista", "exame", "médico", "medico")),
+    ("Lazer e restaurantes", ("restaurante", "lanche", "pizza", "ifood", "cinema", "café", "cafe", "bar", "sorvete")),
+    ("Presentes", ("presente",)),
+    ("Compras e roupas", ("roupa", "sapato", "tênis", "tenis", "blusa", "calça", "calca")),
+]
+
+
+def categoria_auto(desc):
+    d = desc.lower()
+    for cat, chaves in PALAVRAS:
+        if any(c in d for c in chaves):
+            return cat
+    return "Outros"
+
+
+def apagar(linha, id_):
+    """Apaga pela posição da linha (os ids podem se repetir se colados à mão)."""
     ws = conectar().worksheet("Lancamentos")
-    for i, r in enumerate(ws.get_all_values(), 1):
-        if i > 1 and r and id_norm(r[0]) == id_:
-            ws.delete_rows(i)
-            break
+    r = ws.row_values(linha, value_render_option=UNF)
+    if r and id_norm(r[0]) == id_:
+        ws.delete_rows(linha)
     limpar()
 
 
@@ -377,7 +432,9 @@ def faturas_abertas(cartao):
 
 
 abertas = {c: faturas_abertas(c) for c in CARTOES}
-cartao_pendente = sum(a for f in abertas.values() for a in f.values())
+PRAZO_SEPARAR = 35  # dias: o que vence depois disso sai do salário do mês
+cartao_pendente = sum(a for f in abertas.values() for v, a in f.items() if (v - hoje).days <= PRAZO_SEPARAR)
+cartao_futuro = sum(a for f in abertas.values() for v, a in f.items() if (v - hoje).days > PRAZO_SEPARAR)
 faxina_pago = sum(x["valor"] for x in do_mes if x["categoria"] == "Faxina")
 faxina_total = num(cfg.get("faxina_mensal"), 600)
 fixos = plano_valor("Fixos mensais")
@@ -390,26 +447,57 @@ if st.session_state.get("aviso"):
 
 
 # ---------- janelas de lançamento ----------
-@st.dialog("Lançar um gasto")
+@st.dialog("Lançar gastos")
 def dialogo_gasto():
-    with st.form("form_gasto", border=False):
-        v = st.number_input("Quanto foi? (R$)", min_value=0.0, step=1.0, format="%.2f")
-        cat = st.pills("Em quê?", CATEGORIAS, selection_mode="single")
-        pag = st.pills("Como pagou?", PAGAMENTOS, selection_mode="single", default=PAGAMENTOS[0])
-        desc = st.text_input("Detalhe (opcional)", placeholder="ex.: presente da mãe")
-        div = st.toggle(f"Dividir com o marido ({pct:.0f}% dele)")
-        with st.expander("Foi em outro dia?"):
-            d = st.date_input("Data", hoje, format="DD/MM/YYYY")
-        ok = st.form_submit_button("Salvar gasto", type="primary", width="stretch")
-    if ok:
-        if v <= 0:
-            st.error("Digite o valor do gasto.")
-        elif not cat:
-            st.error("Escolha em quê foi o gasto.")
-        else:
-            adicionar(d, cat, desc, v, div, pag or PAGAMENTOS[0])
-            st.session_state["aviso"] = f"Gasto de {brl(v)} salvo"
-            st.rerun()
+    t1, t2 = st.tabs(["Um gasto", "Vários de uma vez"])
+    with t1:
+        with st.form("form_gasto", border=False):
+            v = st.number_input("Quanto foi? (R$)", min_value=0.0, step=1.0, format="%.2f")
+            cat = st.pills("Em quê?", CATEGORIAS, selection_mode="single")
+            pag = st.pills("Como pagou?", PAGAMENTOS, selection_mode="single", default=PAGAMENTOS[0])
+            desc = st.text_input("Detalhe (opcional)", placeholder="ex.: presente da mãe")
+            div = st.toggle(f"Dividir com o marido ({pct:.0f}% dele)")
+            with st.expander("Foi em outro dia?"):
+                d = st.date_input("Data", hoje, format="DD/MM/YYYY")
+            ok = st.form_submit_button("Salvar gasto", type="primary", width="stretch")
+        if ok:
+            if v <= 0:
+                st.error("Digite o valor do gasto.")
+            elif not cat:
+                st.error("Escolha em quê foi o gasto.")
+            else:
+                adicionar(d, cat, desc, v, div, pag or PAGAMENTOS[0])
+                st.session_state["aviso"] = f"Gasto de {brl(v)} salvo"
+                st.rerun()
+    with t2:
+        st.caption("Cole a lista do WhatsApp ou das suas notas: uma linha por gasto, com o valor no fim (ex.: Gasolina 150,00).")
+        texto = st.text_area("Lista", height=140, key="lote_txt", placeholder="Gasolina 150,00\nPedágio 20\nFaxina 150")
+        c1, c2 = st.columns(2)
+        pag_l = c1.selectbox("Como pagou?", PAGAMENTOS, key="lote_pag")
+        div_l = c2.toggle("Dividir", key="lote_div")
+        d_l = st.date_input("Data", hoje, format="DD/MM/YYYY", key="lote_data")
+        if st.button("Conferir lista", key="lote_conf"):
+            itens_l = parse_lista(texto)
+            st.session_state["lote_df"] = pd.DataFrame(
+                [{"Descrição": n, "Valor": v, "Categoria": categoria_auto(n), "Dividir": div_l} for n, v in itens_l],
+                columns=["Descrição", "Valor", "Categoria", "Dividir"])
+            if not itens_l:
+                st.warning("Não encontrei nenhum gasto com valor nessa lista.")
+        df_l = st.session_state.get("lote_df")
+        if df_l is not None and len(df_l):
+            st.caption("Confira, corrija a categoria se precisar e salve. Para tirar uma linha, selecione e apague.")
+            ed = st.data_editor(df_l, num_rows="dynamic", hide_index=True, width="stretch", key="lote_ed",
+                                column_config={"Valor": st.column_config.NumberColumn("Valor", format="R$ %.2f", min_value=0.0),
+                                               "Categoria": st.column_config.SelectboxColumn("Categoria", options=CATEGORIAS, required=True),
+                                               "Dividir": st.column_config.CheckboxColumn("Dividir")})
+            validas = [r for r in ed.to_dict("records") if r.get("Valor") and r.get("Categoria")]
+            total_l = sum(r["Valor"] for r in validas)
+            st.write(f"**{len(validas)} gastos · {brl(total_l)}**")
+            if st.button(f"Salvar {len(validas)} gastos", type="primary", width="stretch", key="lote_save") and validas:
+                adicionar_varios([(d_l, r["Categoria"], str(r.get("Descrição") or ""), r["Valor"], bool(r.get("Dividir")), pag_l) for r in validas])
+                st.session_state.pop("lote_df", None)
+                st.session_state["aviso"] = f"{len(validas)} gastos salvos ({brl(total_l)})"
+                st.rerun()
 
 
 @st.dialog("Guardei dinheiro")
@@ -459,20 +547,29 @@ def dialogo_fatura():
                 st.session_state["aviso"] = f"Fatura de {brl(v)} registrada"
                 st.rerun()
     with t2:
-        st.caption("Para o que já está na fatura e não foi lançado aqui, como parcelas e compras antigas.")
-        with st.form("form_exist", border=False):
-            cartao2 = st.pills("Qual cartão?", CARTOES, selection_mode="single", default=CARTOES[0], key="ex_c")
-            v2 = st.number_input("Valor (R$)", min_value=0.0, step=10.0, format="%.2f", key="ex_v")
-            venc = st.date_input("Vence em", vencimento(CARTOES[0], hoje), format="DD/MM/YYYY", key="ex_d")
-            desc2 = st.text_input("O que é? (opcional)", placeholder="ex.: parcela do Inter", key="ex_t")
-            ok2 = st.form_submit_button("Adicionar fatura", type="primary", width="stretch")
-        if ok2:
-            if v2 <= 0 or not cartao2:
-                st.error("Escolha o cartão e digite o valor.")
-            else:
-                adicionar(venc, EXISTENTE, desc2 or "Fatura existente", v2, False, cartao2)
-                st.session_state["aviso"] = f"Fatura de {brl(v2)} adicionada"
-                st.rerun()
+        st.caption("Tudo o que já está nos cartões e não foi lançado aqui: faturas fechadas, parcelas e compras antigas. "
+                   "Corrija os valores, adicione ou apague linhas e salve. Se já adicionou alguma, apague a linha para não duplicar.")
+        if "fat_df" not in st.session_state:
+            st.session_state["fat_df"] = pd.DataFrame([
+                {"Cartão": "Cartão Inter", "Vence em": date(2027, 1, 17), "Valor": 476.39, "Descrição": "Parcelado Inter 1/4"},
+                {"Cartão": "Cartão Inter", "Vence em": date(2027, 1, 17), "Valor": 293.36, "Descrição": "Compras Inter"},
+                {"Cartão": "Cartão Inter", "Vence em": date(2027, 2, 17), "Valor": 338.50, "Descrição": "Parcelado Inter 2/4"},
+                {"Cartão": "Cartão Inter", "Vence em": date(2027, 3, 17), "Valor": 338.50, "Descrição": "Parcelado Inter 3/4"},
+                {"Cartão": "Cartão Inter", "Vence em": date(2027, 4, 17), "Valor": 199.00, "Descrição": "Parcelado Inter 4/4"},
+                {"Cartão": "Cartão Mercado Pago", "Vence em": date(2027, 1, 18), "Valor": 341.03, "Descrição": "Fatura Mercado Pago"},
+            ])
+        ed2 = st.data_editor(st.session_state["fat_df"], num_rows="dynamic", hide_index=True, width="stretch", key="fat_ed",
+                             column_config={"Cartão": st.column_config.SelectboxColumn("Cartão", options=CARTOES, required=True),
+                                            "Vence em": st.column_config.DateColumn("Vence em", format="DD/MM/YYYY", required=True),
+                                            "Valor": st.column_config.NumberColumn("Valor", format="R$ %.2f", min_value=0.0)})
+        validas2 = [r for r in ed2.to_dict("records") if r.get("Valor") and r.get("Cartão") and r.get("Vence em")]
+        st.write(f"**{len(validas2)} linhas · {brl(sum(r['Valor'] for r in validas2))}**")
+        if st.button("Salvar faturas", type="primary", width="stretch", key="fat_save") and validas2:
+            adicionar_varios([(pd.Timestamp(r["Vence em"]).date(), EXISTENTE, str(r.get("Descrição") or "Fatura existente"), r["Valor"], False, r["Cartão"])
+                              for r in validas2])
+            st.session_state.pop("fat_df", None)
+            st.session_state["aviso"] = f"{len(validas2)} faturas adicionadas"
+            st.rerun()
 
 
 TOPO = f"{MESES[hoje.month - 1]} de {hoje.year} · dia {hoje.day} de {dim}"
@@ -500,7 +597,7 @@ with tab_hoje:
         dialogo_guardei()
 
     if cartao_pendente > 0.005:
-        itens_f = sorted(((v, c, a) for c, f in abertas.items() for v, a in f.items()), key=lambda t: t[0])
+        itens_f = sorted(((v, c, a) for c, f in abertas.items() for v, a in f.items() if (v - hoje).days <= PRAZO_SEPARAR), key=lambda t: t[0])
         corpo = ""
         for v, c, a in itens_f:
             dias = (v - hoje).days
@@ -508,6 +605,8 @@ with tab_hoje:
             corpo += linha(C_DIVIDA, c.replace("Cartão ", "💳 "), brl(a), None, f"{v:%d/%m} · {quando}")
         corpo += (f"<div class='sub' style='margin-top:8px'>Esse dinheiro já foi gasto: separe <b>{brl(cartao_pendente)}</b> para as faturas. "
                   f"Compras a partir do dia {cartao_dias(CARTOES[0])[0]} entram na fatura seguinte.</div>")
+        if cartao_futuro > 0.005:
+            corpo += f"<div class='sub' style='margin-top:6px'>Parcelas e faturas dos meses seguintes: {brl(cartao_futuro)}. Saem do salário de cada mês.</div>"
         cartao_html("Faturas do cartão a pagar", corpo)
     if st.button("💳 Faturas do cartão", width="stretch"):
         dialogo_fatura()
@@ -723,8 +822,8 @@ with tab_ext:
                    f"<span style='font-size:.8rem;opacity:.7'>{x['data']:%d/%m} · {x['categoria']}{' · dividido' if x['dividido'] else ''}{' · ' + x['pag'].replace('Cartão ', '💳 ') if x['pag'] != PAGAMENTOS[0] else ''}</span>",
                    unsafe_allow_html=True)
         b.markdown(f"<div style='text-align:right;font-weight:700'>{brl(x['valor'])}</div>", unsafe_allow_html=True)
-        if c.button("✕", key=f"del{x['id']}", help="Apagar"):
-            apagar(x["id"])
+        if c.button("✕", key=f"del{x['linha']}", help="Apagar"):
+            apagar(x["linha"], x["id"])
             st.rerun()
 
     st.markdown("<div class='sec'>Mês a mês</div>", unsafe_allow_html=True)
