@@ -16,10 +16,11 @@ GUARDEI = "Guardei"
 FERIAS = "Férias"
 REEMBOLSO = "Recebi do marido"
 FATURA = "Paguei a fatura"
+EXISTENTE = "Fatura que já existe"  # a data do lançamento é o vencimento
 PAGAMENTOS = ["Pix ou débito", "Cartão Inter", "Cartão Mercado Pago"]
 CARTOES = PAGAMENTOS[1:]
 EXTRAS = ("Faxina", "Contas fixas", "Reforma")
-FORA = (GUARDEI, FERIAS, REEMBOLSO, FATURA) + EXTRAS  # não entram nos R$ 800 do dia a dia
+FORA = (GUARDEI, FERIAS, REEMBOLSO, FATURA, EXISTENTE) + EXTRAS  # não entram nos R$ 800 do dia a dia
 MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
 VERDE, AMBAR, VERM = "linear-gradient(135deg,#0f766e,#0d9488)", "linear-gradient(135deg,#b45309,#d97706)", "linear-gradient(135deg,#b42318,#dc2626)"
 C_FIXO, C_ANUAL, C_DIA, C_DIVIDA, C_INVEST, C_FERIAS = "#64748b", "#94a3b8", "#f59e0b", "#ef4444", "#0f766e", "#0ea5e9"
@@ -348,8 +349,10 @@ def cartao_dias(cartao):
     return int(num(cfg.get(f"{k}_fecha"), 11)), int(num(cfg.get(f"{k}_vence"), 17 if k == "inter" else 18))
 
 
-def vencimento(cartao, d):
+def vencimento(cartao, d, categoria=""):
     """Compras a partir do dia do fechamento entram na fatura seguinte."""
+    if categoria == EXISTENTE:
+        return d
     fecha, vence = cartao_dias(cartao)
     y, m = d.year, d.month
     if d.day >= fecha:
@@ -363,7 +366,7 @@ def faturas_abertas(cartao):
     por = {}
     for x in lanc:
         if x["pag"] == cartao and x["categoria"] not in (FATURA, GUARDEI, REEMBOLSO):
-            v = vencimento(cartao, x["data"])
+            v = vencimento(cartao, x["data"], x["categoria"])
             por[v] = por.get(v, 0.0) + x["valor"]
     pago = sum(x["valor"] for x in lanc if x["categoria"] == FATURA and x["pag"] == cartao)
     for v in sorted(por):
@@ -439,20 +442,37 @@ def dialogo_reembolso():
             st.rerun()
 
 
-@st.dialog("Paguei a fatura")
+@st.dialog("Faturas do cartão")
 def dialogo_fatura():
-    st.caption("Registre quando a fatura sair da sua conta. O valor a separar daquele cartão zera.")
-    with st.form("form_fatura", border=False):
-        cartao_ = st.pills("Qual cartão?", CARTOES, selection_mode="single", default=CARTOES[0])
-        v = st.number_input("Quanto pagou? (R$)", min_value=0.0, step=10.0, format="%.2f")
-        ok = st.form_submit_button("Salvar", type="primary", width="stretch")
-    if ok:
-        if v <= 0 or not cartao_:
-            st.error("Escolha o cartão e digite o valor.")
-        else:
-            adicionar(hoje, FATURA, "Fatura paga", v, False, cartao_)
-            st.session_state["aviso"] = f"Fatura de {brl(v)} registrada"
-            st.rerun()
+    t1, t2 = st.tabs(["Paguei uma fatura", "Adicionar fatura que já existe"])
+    with t1:
+        st.caption("Registre quando a fatura sair da sua conta. O valor a separar daquele cartão diminui.")
+        with st.form("form_fatura", border=False):
+            cartao_ = st.pills("Qual cartão?", CARTOES, selection_mode="single", default=CARTOES[0], key="pg_c")
+            v = st.number_input("Quanto pagou? (R$)", min_value=0.0, step=10.0, format="%.2f", key="pg_v")
+            ok = st.form_submit_button("Salvar pagamento", type="primary", width="stretch")
+        if ok:
+            if v <= 0 or not cartao_:
+                st.error("Escolha o cartão e digite o valor.")
+            else:
+                adicionar(hoje, FATURA, "Fatura paga", v, False, cartao_)
+                st.session_state["aviso"] = f"Fatura de {brl(v)} registrada"
+                st.rerun()
+    with t2:
+        st.caption("Para o que já está na fatura e não foi lançado aqui, como parcelas e compras antigas.")
+        with st.form("form_exist", border=False):
+            cartao2 = st.pills("Qual cartão?", CARTOES, selection_mode="single", default=CARTOES[0], key="ex_c")
+            v2 = st.number_input("Valor (R$)", min_value=0.0, step=10.0, format="%.2f", key="ex_v")
+            venc = st.date_input("Vence em", vencimento(CARTOES[0], hoje), format="DD/MM/YYYY", key="ex_d")
+            desc2 = st.text_input("O que é? (opcional)", placeholder="ex.: parcela do Inter", key="ex_t")
+            ok2 = st.form_submit_button("Adicionar fatura", type="primary", width="stretch")
+        if ok2:
+            if v2 <= 0 or not cartao2:
+                st.error("Escolha o cartão e digite o valor.")
+            else:
+                adicionar(venc, EXISTENTE, desc2 or "Fatura existente", v2, False, cartao2)
+                st.session_state["aviso"] = f"Fatura de {brl(v2)} adicionada"
+                st.rerun()
 
 
 TOPO = f"{MESES[hoje.month - 1]} de {hoje.year} · dia {hoje.day} de {dim}"
@@ -489,8 +509,8 @@ with tab_hoje:
         corpo += (f"<div class='sub' style='margin-top:8px'>Esse dinheiro já foi gasto: separe <b>{brl(cartao_pendente)}</b> para as faturas. "
                   f"Compras a partir do dia {cartao_dias(CARTOES[0])[0]} entram na fatura seguinte.</div>")
         cartao_html("Faturas do cartão a pagar", corpo)
-        if st.button("💳 Paguei uma fatura", width="stretch"):
-            dialogo_fatura()
+    if st.button("💳 Faturas do cartão", width="stretch"):
+        dialogo_fatura()
 
     # para onde foi
     cats = {}
@@ -710,7 +730,7 @@ with tab_ext:
     st.markdown("<div class='sec'>Mês a mês</div>", unsafe_allow_html=True)
     meses = {}
     for x in lanc:
-        if x["categoria"] in (REEMBOLSO, FATURA):
+        if x["categoria"] in (REEMBOLSO, FATURA, EXISTENTE):
             continue
         k = x["data"].strftime("%Y-%m")
         g_, s_, f_ = meses.get(k, (0.0, 0.0, 0.0))
