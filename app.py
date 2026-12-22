@@ -1,5 +1,6 @@
 import calendar
 import hmac
+import html
 import time
 from datetime import date, timedelta
 
@@ -14,7 +15,8 @@ CATEGORIAS = ["Combustível", "Lazer e restaurantes", "Saúde", "Compras e roupa
 GUARDEI = "Guardei"
 FERIAS = "Férias"
 MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
-VERDE, AMBAR, VERM = "#0f766e", "#b45309", "#b42318"
+VERDE, AMBAR, VERM = "linear-gradient(135deg,#0f766e,#0d9488)", "linear-gradient(135deg,#b45309,#d97706)", "linear-gradient(135deg,#b42318,#dc2626)"
+C_FIXO, C_ANUAL, C_DIA, C_DIVIDA, C_INVEST, C_FERIAS = "#64748b", "#94a3b8", "#f59e0b", "#ef4444", "#0f766e", "#0ea5e9"
 UNF = ValueRenderOption.unformatted
 
 
@@ -212,23 +214,92 @@ def valor_linha(aba, prefixo, col):
     return None
 
 
-def cartao(cor, titulo, valor, sub):
+def valor_linha(aba, prefixo, col):
+    for r in ler(aba):
+        if r and str(r[0]).startswith(prefixo) and len(r) > col and isinstance(r[col], (int, float)):
+            return float(r[col])
+    return None
+
+
+
+def esc(x):
+    return html.escape(str(x))
+
+
+def mes_ano(d):
+    return f"{MESES[d.month - 1][:3]}/{d.year}"
+
+
+def somar_meses(d, n):
+    m = d.month - 1 + n
+    return date(d.year + m // 12, m % 12 + 1, 1)
+
+
+CSS = """<style>
+#MainMenu, footer {visibility:hidden}
+.block-container{padding-top:3.6rem;padding-bottom:5rem;max-width:560px}
+.card{background:#fff;color:#1f2937;border-radius:20px;padding:16px 18px;box-shadow:0 1px 4px rgba(15,23,42,.12);margin:0 0 14px 0}
+.card h4{margin:0 0 6px 0;padding:0;font-size:1.02rem;color:#111827}
+.hero{border-radius:24px;padding:22px 20px 18px;color:#fff;margin:0 0 14px 0;box-shadow:0 2px 8px rgba(15,23,42,.18)}
+.hero .dt{font-size:.78rem;letter-spacing:.04em;text-transform:uppercase;opacity:.8;margin-bottom:6px}
+.hero .t{font-size:.98rem;opacity:.95}
+.hero .v{font-size:3.1rem;font-weight:800;line-height:1.1;margin:2px 0 2px 0}
+.hero .s{font-size:1rem;opacity:.97}
+.hero .foot{font-size:.82rem;opacity:.9;margin-top:10px}
+.htrack{position:relative;height:12px;background:rgba(255,255,255,.30);border-radius:8px;margin-top:16px}
+.hfill{height:12px;border-radius:8px;background:#fff}
+.mark{position:absolute;top:-5px;width:3px;height:22px;background:rgba(0,0,0,.55);border-radius:2px}
+.track{height:10px;background:#e5e7eb;border-radius:6px;margin-top:6px;overflow:hidden}
+.fill{height:10px;border-radius:6px}
+.row{padding:9px 0;border-top:1px solid #f1f5f9}
+.row:first-of-type{border-top:none}
+.rt{display:flex;align-items:center;gap:8px;font-size:.98rem;color:#1f2937}
+.rt b{margin-left:auto;font-weight:700;color:#111827}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+.sub{font-size:.8rem;color:#6b7280;margin-top:3px}
+.stack{display:flex;height:16px;border-radius:8px;overflow:hidden;margin:2px 0 8px 0}
+.big{font-size:2.1rem;font-weight:800;color:#111827;line-height:1.15}
+.step{display:flex;gap:14px;padding:12px 0;border-top:1px solid #f1f5f9}
+.step:first-of-type{border-top:none}
+.circ{flex:none;width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;font-size:1rem}
+.stp{flex:1;min-width:0}
+.stp .nm{font-weight:700;color:#111827;font-size:1.02rem}
+.stp .vl{font-size:.92rem;color:#374151;margin-top:2px}
+.sec{font-size:1.05rem;font-weight:700;margin:6px 0 8px 2px}
+button[kind="primary"],button[data-testid="stBaseButton-primary"],button[data-testid="stBaseButton-primaryFormSubmit"]{background:#0f766e !important;border-color:#0f766e !important;color:#fff !important}
+button[data-testid="stBaseButton-primary"]:hover,button[data-testid="stBaseButton-primaryFormSubmit"]:hover{background:#0d9488 !important;border-color:#0d9488 !important}
+button[data-testid="stBaseButton-secondary"],button[data-testid="stBaseButton-secondaryFormSubmit"]{border-radius:12px;min-height:3rem}
+button[data-testid="stBaseButton-primary"],button[data-testid="stBaseButton-primaryFormSubmit"]{border-radius:12px;min-height:3rem;font-weight:700}
+[data-testid="stCheckbox"][data-selected="true"] label>div:first-of-type{background:#0f766e !important}
+div[data-baseweb="tab-highlight"]{background:#0f766e !important}
+[role="tab"][aria-selected="true"] p,button[role="tab"][aria-selected="true"]{color:#14b8a6 !important;font-weight:700}
+[role="tab"][aria-selected="true"]>div:last-child:empty{background:#14b8a6 !important}
+div[data-testid="stHorizontalBlock"]{flex-direction:row !important;flex-wrap:nowrap !important;gap:.6rem}
+div[data-testid="stHorizontalBlock"]>div[data-testid="stColumn"]{min-width:0 !important}
+</style>"""
+st.markdown(CSS, unsafe_allow_html=True)
+
+
+def linha(cor, nome, valor_txt, prog=None, sub=""):
+    barra = ""
+    if prog is not None:
+        barra = f"<div class='track'><div class='fill' style='width:{min(100, max(0, prog * 100)):.0f}%;background:{cor}'></div></div>"
+    sub_html = f"<div class='sub'>{esc(sub)}</div>" if sub else ""
+    return (f"<div class='row'><div class='rt'><span class='dot' style='background:{cor}'></span>{esc(nome)}"
+            f"<b>{esc(valor_txt)}</b></div>{barra}{sub_html}</div>")
+
+
+def cartao_html(titulo, corpo):
+    st.markdown(f"<div class='card'><h4>{esc(titulo)}</h4>{corpo}</div>", unsafe_allow_html=True)
+
+
+def hero(cor, titulo, valor, sub, prog, marca, rodape, topo=""):
+    p = min(100, max(0, prog * 100))
     st.markdown(
-        f"<div style='background:{cor};color:#fff;border-radius:18px;padding:22px 16px;text-align:center'>"
-        f"<div style='font-size:1rem;opacity:.92'>{titulo}</div>"
-        f"<div style='font-size:2.8rem;font-weight:700;line-height:1.25'>{valor}</div>"
-        f"<div style='font-size:.95rem;opacity:.95'>{sub}</div></div>",
-        unsafe_allow_html=True)
-
-
-def envelope(emoji, nome, valor, texto, prog=None):
-    with st.container(border=True):
-        a, b = st.columns([3, 2])
-        a.markdown(f"**{emoji} {nome}**")
-        b.markdown(f"<div style='text-align:right;font-weight:600'>{brl(valor)}</div>", unsafe_allow_html=True)
-        if prog is not None:
-            st.progress(min(1.0, max(0.0, prog)))
-        st.caption(texto)
+        f"<div class='hero' style='background:{cor}'><div class='dt'>{esc(topo)}</div><div class='t'>{esc(titulo)}</div><div class='v'>{esc(valor)}</div>"
+        f"<div class='s'>{esc(sub)}</div><div class='htrack'><div class='hfill' style='width:{p:.0f}%'></div>"
+        f"<div class='mark' style='left:{min(100, max(0, marca * 100)):.0f}%'></div></div>"
+        f"<div class='foot'>{esc(rodape)}</div></div>", unsafe_allow_html=True)
 
 
 # ---------- dados do mês ----------
@@ -239,6 +310,7 @@ hoje = date.today()
 lanc = lancamentos()
 dim = calendar.monthrange(hoje.year, hoje.month)[1]
 dias_rest = dim - hoje.day + 1
+frac_mes = hoje.day / dim
 
 
 def meu(x):
@@ -246,7 +318,7 @@ def meu(x):
 
 
 do_mes = sorted([x for x in lanc if (x["data"].year, x["data"].month) == (hoje.year, hoje.month)],
-                key=lambda x: x["data"], reverse=True)
+                key=lambda x: (x["data"], x["id"]), reverse=True)
 gastos = [x for x in do_mes if x["categoria"] not in (GUARDEI, FERIAS)]
 orc_ferias = num(cfg.get("orcamento_ferias_ano"), 3000)
 ferias_ano = sum(meu(x) for x in lanc if x["categoria"] == FERIAS and x["data"].year == hoje.year)
@@ -255,145 +327,273 @@ gasto = sum(meu(x) for x in gastos)
 guardado = sum(x["valor"] for x in aportes)
 restante = orc - gasto
 investir_plano = plano_valor("Investir por mês (2027)") or 0.0
+fixos = plano_valor("Fixos mensais")
+anuais = plano_valor("Anuais")
+dividas_mes = plano_valor("Dívidas em 2027")
+salario = plano_valor("Líquido estimado")
 
 if st.session_state.get("aviso"):
     st.toast(st.session_state.pop("aviso"))
 
-topo = st.columns([6, 1])
-topo[0].caption(f"{MESES[hoje.month - 1].capitalize()} de {hoje.year}")
-if topo[1].button("🔄", help="Atualizar com a planilha"):
-    limpar()
-    st.rerun()
 
-tab_hoje, tab_plano, tab_apos = st.tabs(["Hoje", "Meu plano", "Aposentadoria"])
+# ---------- janelas de lançamento ----------
+@st.dialog("Lançar um gasto")
+def dialogo_gasto():
+    with st.form("form_gasto", border=False):
+        v = st.number_input("Quanto foi? (R$)", min_value=0.0, step=1.0, format="%.2f")
+        cat = st.pills("Em quê?", CATEGORIAS, selection_mode="single")
+        desc = st.text_input("Detalhe (opcional)", placeholder="ex.: presente da mãe")
+        div = st.toggle(f"Dividir com o marido ({pct:.0f}% dele)")
+        with st.expander("Foi em outro dia?"):
+            d = st.date_input("Data", hoje, format="DD/MM/YYYY")
+        ok = st.form_submit_button("Salvar gasto", type="primary", width="stretch")
+    if ok:
+        if v <= 0:
+            st.error("Digite o valor do gasto.")
+        elif not cat:
+            st.error("Escolha em quê foi o gasto.")
+        else:
+            adicionar(d, cat, desc, v, div)
+            st.session_state["aviso"] = f"Gasto de {brl(v)} salvo"
+            st.rerun()
+
+
+@st.dialog("Guardei dinheiro")
+def dialogo_guardei():
+    st.caption("Registre o que você investiu ou separou este mês.")
+    with st.form("form_guardei", border=False):
+        g = st.number_input("Quanto guardou? (R$)", min_value=0.0, step=50.0, format="%.2f")
+        ok = st.form_submit_button("Salvar", type="primary", width="stretch")
+    if ok:
+        if g <= 0:
+            st.error("Digite o valor.")
+        else:
+            adicionar(hoje, GUARDEI, "Aporte", g, False)
+            st.session_state["aviso"] = f"{brl(g)} guardados"
+            st.rerun()
+
+
+TOPO = f"{MESES[hoje.month - 1]} de {hoje.year} · dia {hoje.day} de {dim}"
+
+tab_hoje, tab_din, tab_fut, tab_ext = st.tabs(["Hoje", "Meu dinheiro", "Futuro", "Extrato"])
 
 # ================= HOJE =================
 with tab_hoje:
+    ritmo_ok = (gasto / orc if orc else 1) <= frac_mes + 0.10
+    prog = gasto / orc if orc else 1
     if gasto > orc:
-        cartao(VERM, "Orçamento do mês estourado", brl(gasto - orc) + " acima",
-               "O que passar do orçamento sai do que você ia investir.")
+        hero(VERM, "Você passou do orçamento do mês em", brl(gasto - orc),
+             "O que passar disso sai do que você ia investir.", 1, frac_mes,
+             f"Gastou {brl(gasto)} de {brl(orc)}", TOPO)
     else:
-        ritmo_ok = (gasto / orc if orc else 1) <= hoje.day / dim + 0.10
-        cartao(VERDE if ritmo_ok else AMBAR, "Você ainda pode gastar", brl(restante),
-               f"≈ {brl(restante / dias_rest)} por dia até o fim do mês ({dias_rest} dias)")
-        if not ritmo_ok:
-            st.caption("⚠️ Você está gastando mais rápido do que o mês anda. Vá com calma.")
-    st.progress(min(1.0, gasto / orc) if orc else 1.0, text=f"Gastei {brl(gasto)} de {brl(orc)}")
-    if hoje.day >= 7 and gasto > 0:
-        st.caption(f"No ritmo atual, o mês fecha em {brl(gasto / hoje.day * dim)}.")
+        hero(VERDE if ritmo_ok else AMBAR,
+             "Você ainda pode gastar" if ritmo_ok else "Cuidado: você ainda pode gastar",
+             brl(restante), f"≈ {brl(restante / dias_rest)} por dia até o fim do mês" + ("" if ritmo_ok else " · ritmo acelerado"),
+             prog, frac_mes, f"Gastou {brl(gasto)} de {brl(orc)} · a linha preta marca onde você deveria estar hoje", TOPO)
 
-    st.subheader("Lançar um gasto")
-    with st.form("novo", clear_on_submit=True):
-        c1, c2 = st.columns(2)
-        v = c1.number_input("Valor (R$)", min_value=0.0, step=5.0, format="%.2f")
-        cat = c2.selectbox("Categoria", CATEGORIAS)
-        desc = st.text_input("O que foi? (opcional)")
-        div = st.checkbox(f"Dividir com o marido ({pct:.0f}% dele)")
-        d = st.date_input("Data", hoje, format="DD/MM/YYYY")
-        st.caption("Gastos de viagem e passeio: use a categoria Férias. Eles saem da verba de férias do ano, não dos R$ 800.")
-        if st.form_submit_button("Lançar", type="primary", width='stretch') and v > 0:
-            adicionar(d, cat, desc, v, div)
-            st.session_state["aviso"] = f"Lançado: {brl(v)}"
-            st.rerun()
+    b1, b2 = st.columns(2)
+    if b1.button("➕ Lançar gasto", type="primary", width="stretch"):
+        dialogo_gasto()
+    if b2.button("💰 Guardei", width="stretch"):
+        dialogo_guardei()
 
-    st.subheader("Como está o seu mês")
-    envelope("🛒", "Gastos do dia a dia", orc, f"Gastei {brl(gasto)} · restam {brl(max(restante, 0))}",
-             gasto / orc if orc else 1)
-    envelope("📈", "Investir", investir_plano,
-             f"Guardei {brl(guardado)} neste mês" if guardado else "Ainda não registrei o que guardei neste mês",
-             guardado / investir_plano if investir_plano else None)
-    envelope("🏖️", "Férias do ano", orc_ferias,
-             f"Gastei {brl(ferias_ano)} em {hoje.year} · restam {brl(max(orc_ferias - ferias_ano, 0))}",
-             ferias_ano / orc_ferias if orc_ferias else None)
-    with st.expander("Registrar que guardei dinheiro"):
-        g = st.number_input("Quanto guardei (R$)", min_value=0.0, step=50.0, format="%.2f", key="g")
-        if st.button("Registrar aporte") and g > 0:
-            adicionar(hoje, GUARDEI, "Aporte", g, False)
-            st.session_state["aviso"] = f"Registrado: {brl(g)} guardados"
-            st.rerun()
-    fixos, anuais, dividas = plano_valor("Fixos mensais"), plano_valor("Anuais"), plano_valor("Dívidas em 2027")
-    if fixos is not None:
-        envelope("🏠", "Contas fixas", fixos, "Água, luz, internet, faxina, assinaturas. Já previstas.")
-    if anuais is not None:
-        envelope("🗓️", "Anuais (IPTU, IPVA, carro)", anuais, "Separe todo mês nos cofrinhos.")
-    if dividas is not None:
-        envelope("💳", "Dívidas (Nubank + PicPay)", dividas, "Parcelas fixas a partir de 2027.")
+    # para onde foi
+    cats = {}
+    for x in gastos:
+        cats[x["categoria"]] = cats.get(x["categoria"], 0.0) + meu(x)
+    if cats:
+        tot = sum(cats.values())
+        corpo = "".join(linha(C_DIA, c, brl(v), v / tot, f"{v / tot:.0%} do que você gastou") for c, v in sorted(cats.items(), key=lambda kv: -kv[1]))
+        cartao_html("Para onde foi o dinheiro este mês", corpo)
+    else:
+        cartao_html("Para onde foi o dinheiro este mês", "<div class='sub'>Nada lançado ainda. Toque em Lançar gasto.</div>")
+
+    # divisão do salário
+    partes = [("Contas fixas", fixos, C_FIXO), ("Anuais (carro, IPTU)", anuais, C_ANUAL), ("Dia a dia", orc, C_DIA),
+              ("Dívidas parceladas", dividas_mes, C_DIVIDA), ("Investir", investir_plano, C_INVEST)]
+    partes = [(n, v, c) for n, v, c in partes if v]
+    if partes:
+        total = sum(v for _, v, _ in partes)
+        barra = "".join(f"<div style='width:{v / total * 100:.2f}%;background:{c}'></div>" for _, v, c in partes)
+        corpo = f"<div class='stack'>{barra}</div>"
+        subs = {
+            "Dia a dia": (gasto / orc if orc else None, f"Gastou {brl(gasto)} · restam {brl(max(restante, 0))}"),
+            "Investir": (guardado / investir_plano if investir_plano else None,
+                         f"Guardou {brl(guardado)} neste mês" if guardado else "Ainda não registrou o que guardou"),
+        }
+        for n, v, c in partes:
+            p_, s_ = subs.get(n, (None, ""))
+            corpo += linha(c, n, brl(v), p_, s_)
+        cabecalho = f"Seu salário de {brl(total)} dividido"
+        cartao_html(cabecalho, corpo)
+
+    cartao_html("Férias do ano", linha(C_FERIAS, f"Verba de férias de {hoje.year}", brl(orc_ferias),
+                                       ferias_ano / orc_ferias if orc_ferias else None,
+                                       f"Gastou {brl(ferias_ano)} · restam {brl(max(orc_ferias - ferias_ano, 0))}. Use a categoria Férias ao lançar."))
 
     divididos = [x for x in gastos if x["dividido"]]
     if divididos:
-        total = sum(x["valor"] for x in divididos)
-        st.subheader("A receber do marido")
-        st.metric("Este mês", brl(total * pct / 100), delta=f"{pct:.0f}% de {brl(total)}", delta_color="off")
-        with st.expander("Ver lista para enviar"):
+        total_d = sum(x["valor"] for x in divididos)
+        st.markdown(f"<div class='card'><h4>Seu marido te deve</h4><div class='big'>{brl(total_d * pct / 100)}</div>"
+                    f"<div class='sub'>{pct:.0f}% de {brl(total_d)} em {len(divididos)} gasto(s) divididos este mês</div></div>",
+                    unsafe_allow_html=True)
+        with st.expander("Ver lista para enviar a ele"):
             texto = f"Gastos divididos {hoje.month:02d}/{hoje.year}\n" + "\n".join(
                 f"{x['data']:%d/%m} {x['descricao'] or x['categoria']}: {brl(x['valor'])}"
                 for x in sorted(divididos, key=lambda x: x["data"])
-            ) + f"\nTotal: {brl(total)}\nParte dele ({pct:.0f}%): {brl(total * pct / 100)}"
+            ) + f"\nTotal: {brl(total_d)}\nParte dele ({pct:.0f}%): {brl(total_d * pct / 100)}"
             st.code(texto, language=None)
 
-    with st.expander(f"Lançamentos do mês ({len(do_mes)})"):
-        if not do_mes:
-            st.caption("Nada lançado ainda.")
-        for x in do_mes:
-            a, b, c = st.columns([5, 3, 1])
-            marca = "💰 " if x["categoria"] == GUARDEI else ""
-            a.write(f"{x['data']:%d/%m} · {marca}{x['categoria']}{' ⇄' if x['dividido'] else ''}\n\n{x['descricao']}")
-            b.write(brl(x["valor"]))
-            if c.button("🗑️", key=f"del{x['id']}"):
-                apagar(x["id"])
-                st.rerun()
-
-# ================= MEU PLANO =================
-with tab_plano:
-    prezo = 0.0   # CDBs sem liquidez
-    liquido = 0.0
+# ================= MEU DINHEIRO =================
+with tab_din:
+    prezo = liquido = 0.0
+    onde = []
     for r in ler("Patrimonio"):
         if r and len(r) > 2 and isinstance(r[2], (int, float)):
             nome = str(r[0])
             if nome.startswith("Total") or nome.startswith("Cofrinhos"):
                 break
-            if nome.upper().startswith("CDB"):
+            trava = nome.upper().startswith("CDB")
+            onde.append((nome, float(r[2]), trava, str(r[3]) if len(r) > 3 else ""))
+            if trava:
                 prezo += float(r[2])
             else:
                 liquido += float(r[2])
     fundo = valor_linha("Dividas", "Total Ipanema", 3) or 0.0
     meta_pat = num(cfg.get("meta_patrimonio"), 50000)
     meses_res = num(cfg.get("reserva_meses"), 6)
-    custo_mes = (plano_valor("Fixos mensais") or 0) + (plano_valor("Anuais") or 0) + orc
+    custo_mes = (fixos or 0) + (anuais or 0) + orc
     res_full = meses_res * custo_mes
-    separa = st.toggle("Depois da reserva, juntar para quitar a Ipanema",
+    separa = st.toggle("Depois da reserva, juntar para quitar as dívidas da Ipanema",
                        value=str(cfg.get("reservar_ipanema", "sim")).lower() != "nao")
     if separa != (str(cfg.get("reservar_ipanema", "sim")).lower() != "nao"):
         salvar_config({"reservar_ipanema": "sim" if separa else "nao"})
         st.rerun()
     fundo_ef = fundo if separa else 0.0
 
-    a1 = min(max(liquido, 0.0), res_full)          # 1. reserva
-    a2 = min(max(liquido - a1, 0.0), fundo_ef)     # 2. Ipanema, só depois da reserva
-    sobra = max(liquido - a1 - a2, 0.0)
+    r1 = min(max(liquido, 0.0), res_full)
+    r2 = min(max(liquido - r1, 0.0), fundo_ef)
+    sobra = max(liquido - r1 - r2, 0.0)
+    r3 = sobra + prezo
+    ok1 = res_full > 0 and r1 >= res_full - 0.005
+    ok2 = (not separa) or fundo_ef <= 0 or r2 >= fundo_ef - 0.005
 
-    c1_, c2_ = st.columns(2)
-    c1_.metric("Dinheiro disponível", brl(liquido))
-    c2_.metric("Preso em CDBs", brl(prezo))
-    st.caption("Ordem: 1) reserva de emergência completa, 2) quitar a Ipanema, 3) rumo à meta. "
-               "Os CDBs não têm liquidez, então não contam na reserva.")
-    st.write(f"**1. Reserva de emergência ({meses_res:.0f} meses de gastos)**: {brl(a1)} de {brl(res_full)}")
-    st.progress(min(1.0, a1 / res_full) if res_full else 0.0)
+    def previsao(falta):
+        if not investir_plano or falta <= 0:
+            return ""
+        n = int(-(-falta // investir_plano))
+        return f"Guardando {brl(investir_plano)} por mês, por volta de {mes_ano(somar_meses(hoje, n))}"
+
+    passos = [
+        ("Reserva de emergência", r1, res_full, f"{meses_res:.0f} meses de gastos, em dinheiro que você consegue sacar",
+         previsao(res_full - r1)),
+    ]
     if separa:
-        st.write(f"**2. Quitar a Ipanema (com desconto)**: {brl(a2)} de {brl(fundo_ef)}")
-        st.progress(min(1.0, a2 / fundo_ef) if fundo_ef else 0.0)
-    st.write(f"**3. Rumo aos {brl(meta_pat)}**: {brl(sobra + prezo)} (inclui os CDBs)")
-    st.progress(min(1.0, (sobra + prezo) / meta_pat) if meta_pat else 0.0)
-    if investir_plano:
-        falta1 = max(res_full - a1, 0)
-        if falta1 > 0:
-            st.caption(f"Para completar a reserva faltam {brl(falta1)}: cerca de {int(-(-falta1 // investir_plano))} meses guardando "
-                       f"{brl(investir_plano)} por mês. Em jan/27 a fatura do cartão e o Inter reduzem esse valor.")
-        elif separa and fundo_ef - a2 > 0:
-            falta2 = fundo_ef - a2
-            st.caption(f"Reserva completa. Para a Ipanema faltam {brl(falta2)}: cerca de {int(-(-falta2 // investir_plano))} meses.")
+        passos.append(("Quitar as dívidas da Ipanema", r2, fundo_ef, "Valor com desconto. Só começa depois da reserva.",
+                       previsao(res_full - r1 + fundo_ef - r2)))
+    passos.append((f"Chegar a {brl(meta_pat)}", r3, meta_pat, "Inclui os CDBs, que ficam guardados até vencer.", ""))
 
-    st.subheader("Mês a mês")
+    estados = []
+    achou_atual = False
+    for i, (nome, atual, meta, desc, prev) in enumerate(passos):
+        feito = meta > 0 and atual >= meta - 0.005
+        if feito:
+            estados.append("ok")
+        elif not achou_atual:
+            estados.append("atual")
+            achou_atual = True
+        else:
+            estados.append("depois")
+
+    corpo = ""
+    for i, ((nome, atual, meta, desc, prev), est) in enumerate(zip(passos, estados), 1):
+        cor = {"ok": "#16a34a", "atual": "#0f766e", "depois": "#9ca3af"}[est]
+        simb = "✓" if est == "ok" else str(i)
+        p = min(1.0, atual / meta) if meta else 0
+        extra = f"<div class='sub'>{esc(prev)}</div>" if prev and est == "atual" else ""
+        corpo += (f"<div class='step'><div class='circ' style='background:{cor}'>{simb}</div><div class='stp'>"
+                  f"<div class='nm'>{esc(nome)}</div><div class='vl'>{brl(atual)} de {brl(meta)} · {p:.0%}</div>"
+                  f"<div class='track'><div class='fill' style='width:{p * 100:.0f}%;background:{cor}'></div></div>"
+                  f"<div class='sub'>{esc(desc)}</div>{extra}</div></div>")
+    cartao_html("Sua escada financeira", corpo)
+
+    corpo = ""
+    for nome, v, trava, rend in onde:
+        sub = "Sem liquidez até o vencimento" if trava else rend
+        corpo += linha("#9ca3af" if trava else C_INVEST, ("🔒 " if trava else "") + nome, brl(v), None, sub)
+    corpo += linha("#fff", "Total", brl(liquido + prezo), None, f"Disponível {brl(liquido)} · preso {brl(prezo)}")
+    cartao_html("Onde está o seu dinheiro", corpo)
+
+    dv = []
+    for r in ler("Dividas")[1:6]:
+        if r and r[0] and str(r[0]) != "Total" and len(r) > 6 and str(r[6]).strip():
+            parcela = f"{brl(r[4])}/mês" if isinstance(r[4], (int, float)) else brl(r[2]) if isinstance(r[2], (int, float)) else ""
+            dv.append(linha(C_DIVIDA, str(r[0]), parcela, None, f"Termina em {r[6]}"))
+    if fundo:
+        dv.append(linha(C_DIVIDA, "Dívidas antigas (Ipanema)", brl(fundo), None, "Com desconto. Revise as ofertas todo mês."))
+    if dv:
+        cartao_html("Suas dívidas", "".join(dv))
+    st.caption("Para mudar valores, edite a planilha no Google Drive e toque em Atualizar, na aba Extrato.")
+
+# ================= FUTURO =================
+with tab_fut:
+    saida = st.container()
+    c1, c2 = st.columns(2)
+    idade_apos = c1.number_input("Aposentar aos", 40, 90, int(num(cfg.get("idade_aposentadoria"), 60)))
+    ap = c2.number_input("Guardar por mês (R$)", 0.0, step=100.0, value=num(cfg.get("aporte_mensal"), 3500))
+    rd = st.number_input("Quanto quero receber por mês (R$)", 0.0, step=100.0, value=num(cfg.get("renda_desejada"), 5589))
+    with st.expander("Outras premissas"):
+        a0 = st.number_input("Idade atual", 18, 90, int(num(cfg.get("idade_atual"), 38)))
+        p0 = st.number_input("Patrimônio inicial (R$)", 0.0, step=1000.0, value=num(cfg.get("patrimonio_inicial"), 10000))
+        rr = st.number_input("Retorno acima da inflação (% ao ano)", 0.0, 15.0, num(cfg.get("retorno_real_pct"), 4), step=0.5)
+        rt = st.number_input("Retirada (% ao ano)", 0.5, 15.0, num(cfg.get("retirada_pct"), 4), step=0.5)
+        ins = st.number_input("INSS estimado (R$/mês)", 0.0, step=100.0, value=num(cfg.get("inss_estimado"), 0))
+    n = (idade_apos - a0) * 12
+    with saida:
+        if n <= 0:
+            st.warning("A idade de aposentadoria precisa ser maior que a atual.")
+        else:
+            r = (1 + rr / 100) ** (1 / 12) - 1
+            f = ((1 + r) ** n - 1) / r if r else n
+            cresc = (1 + r) ** n
+            w = rt / 100
+            proj = ap * f + p0 * cresc
+            renda = proj * w / 12 + ins
+            precisa = max(0.0, rd - ins) * 12 / w
+            aporte_nec = max(0.0, (precisa - p0 * cresc) / f)
+            cov = renda / rd * 100 if rd else 0
+            hero(VERDE if cov >= 100 else AMBAR, f"Aos {idade_apos} anos você receberia por mês", brl(renda),
+                 f"{cov:.0f}% dos {brl(rd)} que você quer (em valores de hoje)", min(cov / 100, 1), 1,
+                 f"Patrimônio projetado {brl(proj)} · necessário {brl(precisa)}")
+            if cov < 100:
+                st.info(f"Para chegar a 100%, o ideal seria guardar {brl(aporte_nec)} por mês.")
+            else:
+                st.success("No ritmo atual você atinge a meta.")
+    if st.button("Salvar essas premissas na planilha"):
+        salvar_config({"idade_atual": a0, "idade_aposentadoria": idade_apos, "renda_desejada": rd, "aporte_mensal": ap,
+                       "patrimonio_inicial": p0, "retorno_real_pct": rr, "retirada_pct": rt, "inss_estimado": ins})
+        st.success("Premissas salvas na aba Config.")
+
+# ================= EXTRATO =================
+with tab_ext:
+    if st.button("🔄 Atualizar com a planilha"):
+        limpar()
+        st.rerun()
+    st.markdown(f"<div class='sec'>Lançamentos de {MESES[hoje.month - 1]}</div>", unsafe_allow_html=True)
+    if not do_mes:
+        st.caption("Nada lançado ainda.")
+    for x in do_mes:
+        guard = x["categoria"] == GUARDEI
+        a, b, c = st.columns([6, 4, 1], vertical_alignment="center")
+        a.markdown(f"{'💰 ' if guard else ''}**{x['descricao'] or x['categoria']}**  \n"
+                   f"<span style='font-size:.8rem;opacity:.7'>{x['data']:%d/%m} · {x['categoria']}{' · dividido' if x['dividido'] else ''}</span>",
+                   unsafe_allow_html=True)
+        b.markdown(f"<div style='text-align:right;font-weight:700'>{brl(x['valor'])}</div>", unsafe_allow_html=True)
+        if c.button("✕", key=f"del{x['id']}", help="Apagar"):
+            apagar(x["id"])
+            st.rerun()
+
+    st.markdown("<div class='sec'>Mês a mês</div>", unsafe_allow_html=True)
     meses = {}
     for x in lanc:
         k = x["data"].strftime("%Y-%m")
@@ -409,46 +609,12 @@ with tab_plano:
         ks = sorted(meses, reverse=True)
         st.dataframe(pd.DataFrame({"Mês": [f"{k[5:]}/{k[:4]}" for k in ks],
                                    "Gastei": [brl(meses[k][0]) for k in ks],
-                                   "Sobrou do orçamento": [brl(orc - meses[k][0]) for k in ks],
+                                   "Sobrou": [brl(orc - meses[k][0]) for k in ks],
                                    "Férias": [brl(meses[k][2]) for k in ks],
                                    "Guardei": [brl(meses[k][1]) for k in ks]}),
                      hide_index=True, width="stretch")
-    for aba, rot in [("Fixos", "Contas fixas"), ("Anuais", "Gastos anuais"), ("Dividas", "Dívidas"), ("Patrimonio", "Onde está o dinheiro")]:
+    for aba, rot in [("Fixos", "Contas fixas"), ("Anuais", "Gastos anuais"), ("Dividas", "Dívidas (planilha)"), ("Patrimonio", "Patrimônio (planilha)")]:
         with st.expander(rot):
             mostrar_aba(aba)
-    st.caption("Para mudar valores, edite a planilha no Google Drive e toque em 🔄.")
-
-# ================= APOSENTADORIA =================
-with tab_apos:
-    st.caption("Em valores de hoje, já descontada a inflação.")
-    c1, c2 = st.columns(2)
-    a1 = c1.number_input("Quero me aposentar aos", 40, 90, int(num(cfg.get("idade_aposentadoria"), 60)))
-    ap = c2.number_input("Aporte por mês (R$)", 0.0, step=100.0, value=num(cfg.get("aporte_mensal"), 3500))
-    rd = st.number_input("Renda mensal desejada (R$)", 0.0, step=100.0, value=num(cfg.get("renda_desejada"), 5589))
-    with st.expander("Ajustar outras premissas"):
-        a0 = st.number_input("Idade atual", 18, 90, int(num(cfg.get("idade_atual"), 38)))
-        p0 = st.number_input("Patrimônio inicial (R$)", 0.0, step=1000.0, value=num(cfg.get("patrimonio_inicial"), 10000))
-        rr = st.number_input("Retorno real (% ao ano)", 0.0, 15.0, num(cfg.get("retorno_real_pct"), 4), step=0.5)
-        rt = st.number_input("Retirada (% ao ano)", 0.5, 15.0, num(cfg.get("retirada_pct"), 4), step=0.5)
-        ins = st.number_input("INSS estimado (R$/mês)", 0.0, step=100.0, value=num(cfg.get("inss_estimado"), 0))
-    n = (a1 - a0) * 12
-    if n <= 0:
-        st.warning("A idade de aposentadoria precisa ser maior que a atual.")
-    else:
-        r = (1 + rr / 100) ** (1 / 12) - 1
-        f = ((1 + r) ** n - 1) / r if r else n
-        cresc = (1 + r) ** n
-        w = rt / 100
-        proj = ap * f + p0 * cresc
-        renda = proj * w / 12 + ins
-        precisa = max(0.0, rd - ins) * 12 / w
-        aporte_nec = max(0.0, (precisa - p0 * cresc) / f)
-        cov = renda / rd * 100 if rd else 0
-        cartao(VERDE if cov >= 100 else AMBAR, f"Renda aos {a1} anos", brl(renda) + "/mês",
-               f"{cov:.0f}% da meta de {brl(rd)}")
-        st.write(f"Patrimônio projetado: **{brl(proj)}** · necessário: **{brl(precisa)}**")
-        st.write(f"Para atingir a meta, o aporte seria de **{brl(aporte_nec)}** por mês.")
-    if st.button("Salvar essas premissas na planilha"):
-        salvar_config({"idade_atual": a0, "idade_aposentadoria": a1, "renda_desejada": rd, "aporte_mensal": ap,
-                       "patrimonio_inicial": p0, "retorno_real_pct": rr, "retirada_pct": rt, "inss_estimado": ins})
-        st.success("Premissas salvas na aba Config.")
+    if usa_google:
+        st.button("Sair", on_click=st.logout)
