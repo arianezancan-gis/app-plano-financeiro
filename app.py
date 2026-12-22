@@ -590,14 +590,15 @@ AG = [
         ("18/01", "Faturas Inter e Mercado Pago", "769,75 + 620,88 · saem de Contas e cartão", -1390.63),
         ("18/01", "Parcela do Nubank", "24 parcelas, a primeira em janeiro", -167.84),
         ("20/01", "Prestação da casa", "paga com os 700 que ele deu", -700.0),
-        ("30/01", "Restante do salário (parte 2)", "divide nas 3 caixinhas", 2650.0)]),
+        ("30/01", "Restante do salário (parte 2)", "divide nas 3 caixinhas", 2650.0),
+        ("30/01", "Reserva de férias, fica com ele", "R$ 150 todo dia 30", -150.0)]),
     ("FICA PARA FEVEREIRO", [("18/02", "Natação", "paga 15/01 no Inter, cai nessa fatura", -200.0)]),
 ]
 with tab_agenda:
     ent = sum(v for _, it in AG[:3] for *_, v in it if v > 0)
     sai = -sum(v for _, it in AG[:3] for *_, v in it if v < 0)
     st.markdown(f"<div class='card'><h4>Janeiro de 2027</h4><div class='rt'>Entra<b style='color:#0f766e'>{brl(ent)}</b></div>"
-                f"<div class='rt'>Sai<b style='color:#b42318'>{brl(sai)}</b></div><div class='rt'>Vai para o Futuro<b>≈ R$ 3.050,00</b></div>"
+                f"<div class='rt'>Sai<b style='color:#b42318'>{brl(sai)}</b></div><div class='rt'>Vai para o Futuro<b>≈ R$ 2.900,00</b></div>"
                 "<div class='sub'>Valores estimados: os de 15 e 30/01 mudam quando o holerite real chegar.</div></div>", unsafe_allow_html=True)
     for tit, itens in AG:
         corpo = ""
@@ -612,12 +613,13 @@ with tab_agenda:
 with tab_cx:
     cartao_html("1 · Dia a dia", f"<div class='big' style='color:#0f766e'>{brl(orc)}/mês</div><div class='sub'>Gasolina, mercado, lazer, o que você gasta no Pix. Só aqui. Acabou o dinheiro, acabou o mês.</div>")
     cartao_html("2 · Contas e cartão", "<div class='big' style='color:#b45309'>R$ 1.390,63 hoje</div><div class='sub'>Todo gasto no cartão move o valor para cá no mesmo dia. O que seu marido paga no dia 10 também entra aqui. Dessa caixinha saem as faturas, as contas e o pilates.</div>")
-    cartao_html("3 · Futuro", "<div class='big' style='color:#4338ca'>≈ R$ 3.050/mês</div><div class='sub'>Reserva de emergência, depois Ipanema, depois os R$ 50 mil. Você não mexe aqui no dia a dia.</div>")
+    cartao_html("3 · Futuro", "<div class='big' style='color:#4338ca'>≈ R$ 2.900/mês</div><div class='sub'>Reserva de emergência, depois Ipanema, depois os R$ 50 mil. Você não mexe aqui no dia a dia.</div>")
     st.markdown("<div class='sec'>Como dividir cada parte do salário</div>", unsafe_allow_html=True)
-    for tit, tot_, a_, b_, c_ in (("Dia 15 · vale", 2900, 400, 1100, 1400), ("Dia 30 · restante", 2650, 400, 600, 1650)):
+    for tit, tot_, a_, b_, c_, f_ in (("Dia 15 · vale", 2900, 400, 1100, 1400, 0), ("Dia 30 · restante", 2650, 400, 600, 1500, 150)):
         barra = (f"<div style='width:{a_ / tot_ * 100:.1f}%;background:#0d9488'></div><div style='width:{b_ / tot_ * 100:.1f}%;background:#d97706'></div>"
-                 f"<div style='width:{c_ / tot_ * 100:.1f}%;background:#4f46e5'></div>")
-        cartao_html(f"{tit} · ≈ {brl(tot_)}", f"<div class='stack'>{barra}</div><div class='sub'>Dia a dia <b>{a_}</b> · Contas <b>{b_}</b> · Futuro <b>{c_}</b></div>")
+                 f"<div style='width:{c_ / tot_ * 100:.1f}%;background:#4f46e5'></div>"
+                 + (f"<div style='width:{f_ / tot_ * 100:.1f}%;background:#0891b2'></div>" if f_ else ""))
+        cartao_html(f"{tit} · ≈ {brl(tot_)}", f"<div class='stack'>{barra}</div><div class='sub'>Dia a dia <b>{a_}</b> · Contas <b>{b_}</b> · Futuro <b>{c_}</b>" + (f" · Férias com ele <b>{f_}</b>" if f_ else "") + "</div>")
     cartao_html("Sua rotina em 3 passos", "<div class='sub' style='font-size:.95rem'>1. Salário caiu: divida nas 3 caixinhas.<br>2. Comprou no cartão: mova o valor para Contas e cartão.<br>3. Dia 10: ele paga, você quita tudo de uma vez.</div>")
 
 # ================= DIA 10 =================
