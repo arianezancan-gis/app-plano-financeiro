@@ -8,9 +8,12 @@ import pandas as pd
 import streamlit as st
 from gspread.utils import ValueRenderOption
 
-st.set_page_config(page_title="Meu plano financeiro", page_icon="💰", layout="centered")
+st.set_page_config(page_title="Meu dinheiro", page_icon="💰", layout="centered")
 
 CATEGORIAS = ["Combustível", "Lazer e restaurantes", "Saúde", "Compras e roupas", "Casa", "Presentes", "Outros"]
+GUARDEI = "Guardei"
+MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+VERDE, AMBAR, VERM = "#0f766e", "#b45309", "#b42318"
 UNF = ValueRenderOption.unformatted
 
 
@@ -55,7 +58,7 @@ def conectar():
     return cliente.open_by_key(st.secrets["sheet_id"])
 
 
-@st.cache_data(ttl=20, show_spinner=False)
+@st.cache_data(ttl=10, show_spinner=False)
 def ler(aba):
     return conectar().worksheet(aba).get_all_values(value_render_option=UNF)
 
@@ -171,7 +174,7 @@ if not (usa_google or usa_senha):
 
 if usa_google:
     if not getattr(st.user, "is_logged_in", False):
-        st.title("💰 Meu plano financeiro")
+        st.title("💰 Meu dinheiro")
         st.button("Entrar com Google", on_click=st.login)
         st.stop()
     permitidos = e_lista(st.secrets.get("emails_permitidos", []))
@@ -200,119 +203,196 @@ except Exception as e:  # noqa: BLE001
     st.error(f"Não consegui abrir a planilha. Confira se ela foi compartilhada com o e-mail da conta de serviço. Detalhe: {e}")
     st.stop()
 
-st.title("💰 Meu plano financeiro")
-if st.button("Recarregar da planilha"):
+
+def valor_linha(aba, prefixo, col):
+    for r in ler(aba):
+        if r and str(r[0]).startswith(prefixo) and len(r) > col and isinstance(r[col], (int, float)):
+            return float(r[col])
+    return None
+
+
+def cartao(cor, titulo, valor, sub):
+    st.markdown(
+        f"<div style='background:{cor};color:#fff;border-radius:18px;padding:22px 16px;text-align:center'>"
+        f"<div style='font-size:1rem;opacity:.92'>{titulo}</div>"
+        f"<div style='font-size:2.8rem;font-weight:700;line-height:1.25'>{valor}</div>"
+        f"<div style='font-size:.95rem;opacity:.95'>{sub}</div></div>",
+        unsafe_allow_html=True)
+
+
+def envelope(emoji, nome, valor, texto, prog=None):
+    with st.container(border=True):
+        a, b = st.columns([3, 2])
+        a.markdown(f"**{emoji} {nome}**")
+        b.markdown(f"<div style='text-align:right;font-weight:600'>{brl(valor)}</div>", unsafe_allow_html=True)
+        if prog is not None:
+            st.progress(min(1.0, max(0.0, prog)))
+        st.caption(texto)
+
+
+# ---------- dados do mês ----------
+cfg = config()
+orc = num(cfg.get("orcamento_variavel"), 800)
+pct = num(cfg.get("parte_marido_pct"), 50)
+hoje = date.today()
+lanc = lancamentos()
+dim = calendar.monthrange(hoje.year, hoje.month)[1]
+dias_rest = dim - hoje.day + 1
+
+
+def meu(x):
+    return x["valor"] * (1 - pct / 100) if x["dividido"] else x["valor"]
+
+
+do_mes = sorted([x for x in lanc if (x["data"].year, x["data"].month) == (hoje.year, hoje.month)],
+                key=lambda x: x["data"], reverse=True)
+gastos = [x for x in do_mes if x["categoria"] != GUARDEI]
+aportes = [x for x in do_mes if x["categoria"] == GUARDEI]
+gasto = sum(meu(x) for x in gastos)
+guardado = sum(x["valor"] for x in aportes)
+restante = orc - gasto
+investir_plano = plano_valor("Investir por mês (2027)") or 0.0
+
+if st.session_state.get("aviso"):
+    st.toast(st.session_state.pop("aviso"))
+
+topo = st.columns([6, 1])
+topo[0].caption(f"{MESES[hoje.month - 1].capitalize()} de {hoje.year}")
+if topo[1].button("🔄", help="Atualizar com a planilha"):
     limpar()
     st.rerun()
 
-tab_plano, tab_gastos, tab_apos = st.tabs(["Plano", "Gastos", "Aposentadoria"])
+tab_hoje, tab_plano, tab_apos = st.tabs(["Hoje", "Meu plano", "Aposentadoria"])
 
-# ---------- PLANO ----------
-with tab_plano:
-    investir = plano_valor("Investir por mês (2027)")
-    if investir is not None:
-        st.metric("Investir por mês em 2027", brl(investir))
-    meta, guardado = plano_valor("Reserva de emergência"), plano_valor("Já guardado")
-    if meta and guardado is not None:
-        st.progress(min(1.0, guardado / meta), text=f"Reserva: {brl(guardado)} de {brl(meta)}")
-    mostrar_aba("Plano")
-    for aba in ["Fixos", "Anuais", "Dividas", "Patrimonio"]:
-        with st.expander(aba.replace("Dividas", "Dívidas").replace("Patrimonio", "Patrimônio")):
-            mostrar_aba(aba)
-    st.caption("Para mudar esses valores, edite a planilha no Google Drive e clique em Recarregar.")
+# ================= HOJE =================
+with tab_hoje:
+    if gasto > orc:
+        cartao(VERM, "Orçamento do mês estourado", brl(gasto - orc) + " acima",
+               "O que passar do orçamento sai do que você ia investir.")
+    else:
+        ritmo_ok = (gasto / orc if orc else 1) <= hoje.day / dim + 0.10
+        cartao(VERDE if ritmo_ok else AMBAR, "Você ainda pode gastar", brl(restante),
+               f"≈ {brl(restante / dias_rest)} por dia até o fim do mês ({dias_rest} dias)")
+        if not ritmo_ok:
+            st.caption("⚠️ Você está gastando mais rápido do que o mês anda. Vá com calma.")
+    st.progress(min(1.0, gasto / orc) if orc else 1.0, text=f"Gastei {brl(gasto)} de {brl(orc)}")
+    if hoje.day >= 7 and gasto > 0:
+        st.caption(f"No ritmo atual, o mês fecha em {brl(gasto / hoje.day * dim)}.")
 
-# ---------- GASTOS ----------
-with tab_gastos:
-    cfg = config()
-    pct = num(cfg.get("parte_marido_pct"), 50)
-    orc = num(cfg.get("orcamento_variavel"), 800)
-    base = plano_valor("Investir por mês (2027)") or 3023.0
-    hoje = date.today()
-
+    st.subheader("Lançar um gasto")
     with st.form("novo", clear_on_submit=True):
         c1, c2 = st.columns(2)
-        d = c1.date_input("Data", hoje, format="DD/MM/YYYY")
+        v = c1.number_input("Valor (R$)", min_value=0.0, step=5.0, format="%.2f")
         cat = c2.selectbox("Categoria", CATEGORIAS)
-        v = st.number_input("Valor (R$)", min_value=0.0, step=1.0, format="%.2f")
-        desc = st.text_input("Descrição")
-        div = st.checkbox("Dividido com o marido")
-        if st.form_submit_button("Lançar gasto") and v > 0:
+        desc = st.text_input("O que foi? (opcional)")
+        div = st.checkbox(f"Dividir com o marido ({pct:.0f}% dele)")
+        d = st.date_input("Data", hoje, format="DD/MM/YYYY")
+        if st.form_submit_button("Lançar", type="primary", width='stretch') and v > 0:
             adicionar(d, cat, desc, v, div)
-            st.success("Gasto lançado.")
-
-    lanc = lancamentos()
-    meses = sorted({x["data"].strftime("%Y-%m") for x in lanc} | {hoje.strftime("%Y-%m")}, reverse=True)
-    mes = st.selectbox("Mês", meses, format_func=lambda m: f"{m[5:]}/{m[:4]}")
-    do_mes = sorted([x for x in lanc if x["data"].strftime("%Y-%m") == mes], key=lambda x: x["data"], reverse=True)
-
-    def meu(x):
-        return x["valor"] * (1 - pct / 100) if x["dividido"] else x["valor"]
-
-    gasto = sum(meu(x) for x in do_mes)
-    ano, m = int(mes[:4]), int(mes[5:])
-    atual = (hoje.year, hoje.month) == (ano, m)
-    proj = gasto / hoje.day * calendar.monthrange(ano, m)[1] if atual and hoje.day else gasto
-    st.metric("Gasto no mês (sua parte)", brl(gasto), delta=f"{brl(orc - gasto)} restantes", delta_color="normal")
-    st.progress(min(1.0, gasto / orc) if orc else 1.0)
-    if atual:
-        st.caption(f"No ritmo atual o mês fecha em {brl(proj)}.")
-    st.write(f"Para investir neste mês: **{brl(base + orc - max(gasto, proj))}** (plano: {brl(base)})")
-
-    por_cat = {}
-    for x in do_mes:
-        por_cat[x["categoria"]] = por_cat.get(x["categoria"], 0) + meu(x)
-    if por_cat:
-        st.dataframe(pd.DataFrame({"Categoria": list(por_cat), "Valor": [brl(v) for v in por_cat.values()]}),
-                     hide_index=True, width='stretch')
-
-    divididos = [x for x in do_mes if x["dividido"]]
-    st.subheader("A dividir no mês")
-    if divididos:
-        total = sum(x["valor"] for x in divididos)
-        st.metric("A receber do marido", brl(total * pct / 100), delta=f"{pct:.0f}% de {brl(total)}", delta_color="off")
-        texto = f"Gastos divididos {mes[5:]}/{mes[:4]}\n" + "\n".join(
-            f"{x['data']:%d/%m} {x['descricao'] or x['categoria']}: {brl(x['valor'])}"
-            for x in sorted(divididos, key=lambda x: x["data"])
-        ) + f"\nTotal: {brl(total)}\nParte dele ({pct:.0f}%): {brl(total * pct / 100)}"
-        st.code(texto, language=None)
-    else:
-        st.caption("Nenhum gasto dividido neste mês.")
-
-    st.subheader("Lançamentos do mês")
-    if not do_mes:
-        st.caption("Nenhum gasto neste mês.")
-    for x in do_mes:
-        a, b, c = st.columns([5, 3, 1])
-        a.write(f"{x['data']:%d/%m} · {x['categoria']}{' ⇄' if x['dividido'] else ''}\n\n{x['descricao']}")
-        b.write(brl(x["valor"]))
-        if c.button("🗑️", key=f"del{x['id']}"):
-            apagar(x["id"])
+            st.session_state["aviso"] = f"Lançado: {brl(v)}"
             st.rerun()
 
-    hist = {}
+    st.subheader("Como está o seu mês")
+    envelope("🛒", "Gastos do dia a dia", orc, f"Gastei {brl(gasto)} · restam {brl(max(restante, 0))}",
+             gasto / orc if orc else 1)
+    envelope("📈", "Investir", investir_plano,
+             f"Guardei {brl(guardado)} neste mês" if guardado else "Ainda não registrei o que guardei neste mês",
+             guardado / investir_plano if investir_plano else None)
+    with st.expander("Registrar que guardei dinheiro"):
+        g = st.number_input("Quanto guardei (R$)", min_value=0.0, step=50.0, format="%.2f", key="g")
+        if st.button("Registrar aporte") and g > 0:
+            adicionar(hoje, GUARDEI, "Aporte", g, False)
+            st.session_state["aviso"] = f"Registrado: {brl(g)} guardados"
+            st.rerun()
+    fixos, anuais, dividas = plano_valor("Fixos mensais"), plano_valor("Anuais"), plano_valor("Dívidas em 2027")
+    if fixos is not None:
+        envelope("🏠", "Contas fixas", fixos, "Água, luz, internet, faxina, assinaturas. Já previstas.")
+    if anuais is not None:
+        envelope("🗓️", "Anuais (IPTU, IPVA, carro)", anuais, "Separe todo mês nos cofrinhos.")
+    if dividas is not None:
+        envelope("💳", "Dívidas (Nubank + PicPay)", dividas, "Parcelas fixas a partir de 2027.")
+
+    divididos = [x for x in gastos if x["dividido"]]
+    if divididos:
+        total = sum(x["valor"] for x in divididos)
+        st.subheader("A receber do marido")
+        st.metric("Este mês", brl(total * pct / 100), delta=f"{pct:.0f}% de {brl(total)}", delta_color="off")
+        with st.expander("Ver lista para enviar"):
+            texto = f"Gastos divididos {hoje.month:02d}/{hoje.year}\n" + "\n".join(
+                f"{x['data']:%d/%m} {x['descricao'] or x['categoria']}: {brl(x['valor'])}"
+                for x in sorted(divididos, key=lambda x: x["data"])
+            ) + f"\nTotal: {brl(total)}\nParte dele ({pct:.0f}%): {brl(total * pct / 100)}"
+            st.code(texto, language=None)
+
+    with st.expander(f"Lançamentos do mês ({len(do_mes)})"):
+        if not do_mes:
+            st.caption("Nada lançado ainda.")
+        for x in do_mes:
+            a, b, c = st.columns([5, 3, 1])
+            marca = "💰 " if x["categoria"] == GUARDEI else ""
+            a.write(f"{x['data']:%d/%m} · {marca}{x['categoria']}{' ⇄' if x['dividido'] else ''}\n\n{x['descricao']}")
+            b.write(brl(x["valor"]))
+            if c.button("🗑️", key=f"del{x['id']}"):
+                apagar(x["id"])
+                st.rerun()
+
+# ================= MEU PLANO =================
+with tab_plano:
+    patrimonio = valor_linha("Patrimonio", "Total disponível", 2) or 0.0
+    fundo = valor_linha("Dividas", "Total Ipanema", 3) or 0.0
+    meta_res = plano_valor("Reserva de emergência") or 0.0
+    meta_pat = num(cfg.get("meta_patrimonio"), 50000)
+    separa = st.toggle("Estou guardando o dinheiro para quitar as dívidas da Ipanema",
+                       value=str(cfg.get("reservar_ipanema", "sim")).lower() != "nao")
+    if separa != (str(cfg.get("reservar_ipanema", "sim")).lower() != "nao"):
+        salvar_config({"reservar_ipanema": "sim" if separa else "nao"})
+        st.rerun()
+    livre = patrimonio - (fundo if separa else 0.0)
+
+    st.subheader("Reserva de emergência")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Tenho guardado", brl(patrimonio))
+    c2.metric("Separado p/ Ipanema", brl(fundo if separa else 0))
+    c3.metric("Livre p/ reserva", brl(max(livre, 0)))
+    if meta_res:
+        st.progress(min(1.0, max(0.0, livre / meta_res)), text=f"{brl(max(livre, 0))} de {brl(meta_res)} (6 meses de gastos)")
+    st.subheader("Rumo aos R$ 50 mil")
+    st.progress(min(1.0, max(0.0, livre / meta_pat)) if meta_pat else 0.0, text=f"{brl(max(livre, 0))} de {brl(meta_pat)}")
+    if investir_plano and livre < meta_pat:
+        st.caption(f"Guardando {brl(investir_plano)} por mês, sem contar rendimento, faltam cerca de "
+                   f"{int((meta_pat - max(livre, 0)) / investir_plano) + 1} meses.")
+
+    st.subheader("Mês a mês")
+    meses = {}
     for x in lanc:
         k = x["data"].strftime("%Y-%m")
-        hist[k] = hist.get(k, 0) + meu(x)
-    if hist:
-        st.subheader("Histórico")
-        ks = sorted(hist, reverse=True)
-        st.dataframe(pd.DataFrame({"Mês": [f"{k[5:]}/{k[:4]}" for k in ks], "Gasto": [brl(hist[k]) for k in ks],
-                                   "Sobra": [brl(orc - hist[k]) for k in ks]}), hide_index=True, width='stretch')
+        g_, s_ = meses.get(k, (0.0, 0.0))
+        meses[k] = (g_, s_ + x["valor"]) if x["categoria"] == GUARDEI else (g_ + meu(x), s_)
+    if meses:
+        ks = sorted(meses, reverse=True)
+        st.dataframe(pd.DataFrame({"Mês": [f"{k[5:]}/{k[:4]}" for k in ks],
+                                   "Gastei": [brl(meses[k][0]) for k in ks],
+                                   "Sobrou do orçamento": [brl(orc - meses[k][0]) for k in ks],
+                                   "Guardei": [brl(meses[k][1]) for k in ks]}),
+                     hide_index=True, width="stretch")
+    for aba, rot in [("Fixos", "Contas fixas"), ("Anuais", "Gastos anuais"), ("Dividas", "Dívidas"), ("Patrimonio", "Onde está o dinheiro")]:
+        with st.expander(rot):
+            mostrar_aba(aba)
+    st.caption("Para mudar valores, edite a planilha no Google Drive e toque em 🔄.")
 
-# ---------- APOSENTADORIA ----------
+# ================= APOSENTADORIA =================
 with tab_apos:
-    cfg = config()
-    st.caption("Valores de hoje, já descontada a inflação.")
+    st.caption("Em valores de hoje, já descontada a inflação.")
     c1, c2 = st.columns(2)
-    a0 = c1.number_input("Idade atual", 18, 90, int(num(cfg.get("idade_atual"), 38)))
-    a1 = c2.number_input("Idade ao aposentar", 30, 90, int(num(cfg.get("idade_aposentadoria"), 60)))
-    rd = c1.number_input("Renda desejada (R$/mês)", 0.0, step=100.0, value=num(cfg.get("renda_desejada"), 5589))
-    ap = c2.number_input("Aporte mensal (R$)", 0.0, step=100.0, value=num(cfg.get("aporte_mensal"), 3500))
-    p0 = c1.number_input("Patrimônio inicial (R$)", 0.0, step=1000.0, value=num(cfg.get("patrimonio_inicial"), 10000))
-    rr = c2.number_input("Retorno real (% ao ano)", 0.0, 15.0, num(cfg.get("retorno_real_pct"), 4), step=0.5)
-    rt = c1.number_input("Retirada (% ao ano)", 0.5, 15.0, num(cfg.get("retirada_pct"), 4), step=0.5)
-    ins = c2.number_input("INSS estimado (R$/mês)", 0.0, step=100.0, value=num(cfg.get("inss_estimado"), 0))
-
+    a1 = c1.number_input("Quero me aposentar aos", 40, 90, int(num(cfg.get("idade_aposentadoria"), 60)))
+    ap = c2.number_input("Aporte por mês (R$)", 0.0, step=100.0, value=num(cfg.get("aporte_mensal"), 3500))
+    rd = st.number_input("Renda mensal desejada (R$)", 0.0, step=100.0, value=num(cfg.get("renda_desejada"), 5589))
+    with st.expander("Ajustar outras premissas"):
+        a0 = st.number_input("Idade atual", 18, 90, int(num(cfg.get("idade_atual"), 38)))
+        p0 = st.number_input("Patrimônio inicial (R$)", 0.0, step=1000.0, value=num(cfg.get("patrimonio_inicial"), 10000))
+        rr = st.number_input("Retorno real (% ao ano)", 0.0, 15.0, num(cfg.get("retorno_real_pct"), 4), step=0.5)
+        rt = st.number_input("Retirada (% ao ano)", 0.5, 15.0, num(cfg.get("retirada_pct"), 4), step=0.5)
+        ins = st.number_input("INSS estimado (R$/mês)", 0.0, step=100.0, value=num(cfg.get("inss_estimado"), 0))
     n = (a1 - a0) * 12
     if n <= 0:
         st.warning("A idade de aposentadoria precisa ser maior que a atual.")
@@ -326,12 +406,10 @@ with tab_apos:
         precisa = max(0.0, rd - ins) * 12 / w
         aporte_nec = max(0.0, (precisa - p0 * cresc) / f)
         cov = renda / rd * 100 if rd else 0
-        st.metric("Renda projetada", brl(renda) + "/mês", delta=f"{cov:.0f}% da meta", delta_color="normal" if cov >= 100 else "inverse")
-        st.dataframe(pd.DataFrame({
-            "Item": [f"Patrimônio projetado aos {a1}", "Patrimônio necessário", "Aporte mensal necessário", "Diferença para o seu aporte"],
-            "Valor": [brl(proj), brl(precisa), brl(aporte_nec), brl(aporte_nec - ap)]}), hide_index=True, width='stretch')
-        st.caption("Com essas premissas a meta é atingida." if cov >= 100 else
-                   "Falta renda: aumente o aporte ou o prazo, ou conte com o INSS.")
+        cartao(VERDE if cov >= 100 else AMBAR, f"Renda aos {a1} anos", brl(renda) + "/mês",
+               f"{cov:.0f}% da meta de {brl(rd)}")
+        st.write(f"Patrimônio projetado: **{brl(proj)}** · necessário: **{brl(precisa)}**")
+        st.write(f"Para atingir a meta, o aporte seria de **{brl(aporte_nec)}** por mês.")
     if st.button("Salvar essas premissas na planilha"):
         salvar_config({"idade_atual": a0, "idade_aposentadoria": a1, "renda_desejada": rd, "aporte_mensal": ap,
                        "patrimonio_inicial": p0, "retorno_real_pct": rr, "retirada_pct": rt, "inss_estimado": ins})
